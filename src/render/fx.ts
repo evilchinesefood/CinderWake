@@ -1,60 +1,139 @@
-import { UNITS } from '../sim/data.ts';
-import type { GameEvent } from '../sim/world.ts';
-import { rgba } from './sprites.ts';
+// Shots, fire, smoke, light and ground marks. Purely cosmetic, so it may use real randomness.
+import * as THREE from 'three';
+import type { FactionId } from '../sim/data.ts';
+import { FIRE } from './palette.ts';
+import { LIGHTS, PARS, shared } from './surface.ts';
 
-interface Beam { x0: number; y0: number; x1: number; y1: number; color: string; t: number; life: number; w: number }
-interface Bit { x: number; y: number; vx: number; vy: number; color: string; t: number; life: number; r: number }
-interface Ring { x: number; y: number; r: number; color: string; t: number; life: number; fill: boolean }
+const cache = new Map<string, THREE.Color>();
+/** Hex color as linear light, cached. */
+export const lin = (hex: string) => { let c = cache.get(hex); if (!c) cache.set(hex, (c = new THREE.Color(hex))); return c; };
+const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
-/** Short-lived visual effects. Purely cosmetic, so it may use real randomness. */
+/** A pile of flat cards drawn in one call. `layout` lists each per-card attribute and its size. */
+class Cards {
+  mesh: THREE.Mesh; n = 0; private buf: THREE.InstancedInterleavedBuffer; private data: Float32Array; private stride: number; private max: number; private geo = new THREE.InstancedBufferGeometry();
+  constructor(layout: [string, number][], max: number, vertex: string, fragment: string, order: number, offset = false) {
+    this.stride = layout.reduce((s, l) => s + l[1], 0); this.max = max; this.data = new Float32Array(max * this.stride);
+    this.buf = new THREE.InstancedInterleavedBuffer(this.data, this.stride); this.buf.setUsage(THREE.DynamicDrawUsage);
+    this.geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); this.geo.setIndex([0, 1, 2, 0, 2, 3]);
+    let o = 0; for (const [name, k] of layout) { this.geo.setAttribute(name, new THREE.InterleavedBufferAttribute(this.buf, k, o)); o += k; }
+    const mat = new THREE.ShaderMaterial({ uniforms: { ...shared }, vertexShader: `${layout.map(([n, k]) => `attribute ${k > 1 ? `vec${k}` : 'float'} ${n};`).join('')}varying vec2 q;varying vec4 vC,vP;varying vec3 vW;uniform float uTime;\n${vertex}`, fragmentShader: `varying vec2 q;varying vec4 vC,vP;varying vec3 vW;\n${PARS}\n${fragment}`,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, polygonOffset: offset, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
+    this.mesh = new THREE.Mesh(this.geo, mat); this.mesh.frustumCulled = false; this.mesh.renderOrder = order;
+  }
+  push(...v: number[]) { if (this.n < this.max) this.data.set(v, this.n++ * this.stride); }
+  commit() { this.geo.instanceCount = this.n; this.mesh.visible = this.n > 0; this.buf.clearUpdateRanges(); this.buf.addUpdateRange(0, this.n * this.stride); this.buf.needsUpdate = true; this.n = 0; }
+  dispose() { this.geo.dispose(); (this.mesh.material as THREE.Material).dispose(); }
+}
+
+export const MARK = { shade: 0, ring: 1, glow: 2, corners: 3, arc: 4, plot: 5, scorch: 6 } as const;
+interface Bit { x: number; y: number; z: number; vx: number; vy: number; vz: number; r0: number; r1: number; spin: number; rot: number; t: number; life: number; r: number; g: number; b: number; a: number; add: number; tex: number; grav: number; drag: number }
+interface Streak { a: [number, number, number]; b: [number, number, number]; c: THREE.Color; k: number; w: number; t: number; life: number; style: number }
+interface Flash { x: number; y: number; z: number; c: THREE.Color; k: number; r: number; t: number; life: number }
+interface Ping { x: number; z: number; r: number; c: THREE.Color; t: number; life: number }
+interface Scar { x: number; z: number; r: number; t: number; life: number; rot: number }
+type P3 = [number, number, number];
+
 export class Fx {
-  beams: Beam[] = []; bits: Bit[] = []; rings: Ring[] = [];
-  add(e: GameEvent, color: string) {
-    if (e.k === 'shot') {
-      const near = Math.hypot(e.x1 - e.x0, e.y1 - e.y0) < 2.4;
-      this.beams.push({ x0: e.x0, y0: e.y0, x1: e.x1, y1: e.y1, color, t: 0, life: near ? 0.1 : 0.14, w: (UNITS[e.def]?.damage ?? 14) > 15 ? 0.09 : 0.055 });
-      this.burst(e.x1, e.y1, color, 2, 2, 0.06);
-    } else if (e.k === 'blast') {
-      this.rings.push({ x: e.x, y: e.y, r: e.r, color, t: 0, life: 0.4, fill: true });
-      this.burst(e.x, e.y, color, 10, 5, 0.09);
-    } else if (e.k === 'death') {
-      this.rings.push({ x: e.x, y: e.y, r: e.size * 2.4, color, t: 0, life: e.building ? 0.9 : 0.45, fill: e.building });
-      this.burst(e.x, e.y, color, e.building ? 46 : 9, e.building ? 7 : 3.6, e.building ? 0.13 : 0.08);
-    } else if (e.k === 'built' || e.k === 'trained') this.ping(e.x, e.y, color, e.k === 'built' ? 2.6 : 0.9);
+  private bits: Bit[] = []; private streaks: Streak[] = []; private flashes: Flash[] = []; private pings: Ping[] = []; private scars: Scar[] = [];
+  private marks = new Cards([['iP', 3], ['iS', 2], ['iC', 4], ['iK', 3]], 900, `
+void main(){q=position.xy;vC=iC;vP=vec4(iK,iS.x);float c=cos(iK.z),s=sin(iK.z);vec2 o=position.xy*iS;vec3 p=iP+vec3(c*o.x-s*o.y,0.,s*o.x+c*o.y);vW=p;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`, `
+void main(){float k=vP.x,l=length(q),a=0.,px=fwidth(l)*1.2,add=0.;
+if(k<.5)a=pow(max(0.,1.-l),1.3);
+else if(k<1.5){float w=vP.y/vP.w;a=smoothstep(px,0.,abs(l-1.+w)-w*.5)+.06*step(l,1.);}
+else if(k<2.5){a=pow(max(0.,1.-l),2.2);add=1.;}
+else if(k<3.5){vec2 e=abs(q);float m=max(e.x,e.y),w=vP.y/vP.w;a=smoothstep(0.,fwidth(m),m-1.+w)*step(1.-.55/vP.w,min(e.x,e.y))+.018;}
+else if(k<4.5){float w=vP.y/vP.w;a=smoothstep(px,0.,abs(l-1.+w)-w*.5)*smoothstep(.66,.72,q.x/max(l,.01));}
+else if(k<5.5){vec2 e=abs(q);float m=max(e.x,e.y),w=vP.y/vP.w;a=.22+.78*step(1.-w,m)+.14*step(.92,max(fract(q.x*vP.w+vP.w),fract(q.y*vP.w+vP.w)));}
+else{float n=texture2D(uNoise,vW.xz*.35).r;a=smoothstep(1.,.25,l+(n-.5)*1.3)*smoothstep(1.,.5,l)*.8;}
+a*=vC.a;if(a<.004)discard;gl_FragColor=vec4(vC.rgb*a,a*(1.-add));}`, 1, true);
+  private cards = new Cards([['iP', 3], ['iS', 2], ['iC', 4], ['iK', 2]], 1100, `
+void main(){q=position.xy;vC=iC;vP=vec4(iK,iS.y,0.);float c=cos(iS.y),s=sin(iS.y);vec4 v=viewMatrix*vec4(iP,1.);v.xy+=vec2(c*q.x-s*q.y,s*q.x+c*q.y)*iS.x;vW=iP;gl_Position=projectionMatrix*v;
+// Test depth as if the puff sat nearer the camera, so the ground never slices it in a straight line.
+v.z+=iS.x*1.1;vec4 n=projectionMatrix*v;gl_Position.z=n.z/n.w*gl_Position.w;}`, `
+void main(){float l=length(q);if(l>1.)discard;float a;
+if(vP.y<.5)a=pow(1.-l,2.4);
+else if(vP.y<1.5){float n=texture2D(uNoise,q*.16+vP.z*.7).r;a=smoothstep(1.,.15,l+(n-.5)*1.5)*smoothstep(1.,.45,l);}
+else a=smoothstep(1.,.4,l);
+a*=vC.a;gl_FragColor=vec4(vC.rgb*a,a*(1.-vP.x));}`, 3);
+  private lines = new Cards([['iA', 3], ['iB', 3], ['iC', 4], ['iK', 3]], 160, `
+void main(){vec4 a=viewMatrix*vec4(iA,1.),b=viewMatrix*vec4(iB,1.);vec2 d=b.xy-a.xy;float len=max(length(d),.001);d/=len;float t=position.x*.5+.5;q=vec2(t,position.y);vC=iC;vP=vec4(iK,len);
+vec4 v=mix(a,b,t);v.xy+=vec2(-d.y,d.x)*position.y*iK.x*4.+d*position.x*iK.x*2.;vW=mix(iA,iB,t);gl_Position=projectionMatrix*v;}`, `
+void main(){float y=abs(q.y)*4.,k=vP.y,s=1.;
+if(vP.z<.5){float h=k*1.5;s=smoothstep(h-.5,h,q.x)*smoothstep(h+.03,h,q.x);}
+else if(vP.z<1.5){y=abs(q.y*4.+sin(q.x*vP.w*5.-uTime*40.)*.8*sin(q.x*3.14));s=1.-k;}
+else{float h=k*1.35;s=smoothstep(h-.3,h,q.x)*smoothstep(h+.04,h,q.x);y=abs(q.y*4.+sin(q.x*vP.w*7.)*.5);}
+float core=smoothstep(1.1,.5,y),halo=pow(max(0.,1.-y/4.),2.)*.3;vec3 c=mix(vC.rgb,vec3(dot(vC.rgb,vec3(.6))),core*.45)*core+vC.rgb*halo;gl_FragColor=vec4(c*s*vC.a,0.);}`, 2);
+  height: (x: number, z: number) => number = () => 0;
+  /** Weather: how thick the drifting embers are. */
+  private drift = 0;
+
+  constructor(scene: THREE.Scene) { scene.add(this.marks.mesh, this.lines.mesh, this.cards.mesh); }
+  dispose() { for (const c of [this.marks, this.cards, this.lines]) { c.mesh.removeFromParent(); c.dispose(); } }
+
+  mark(kind: keyof typeof MARK, x: number, z: number, rx: number, color: THREE.Color, k: number, a: number, width = 0.05, rot = 0, rz = rx, y = 0.03) { this.marks.push(x, y, z, rx, rz, color.r * k, color.g * k, color.b * k, a, MARK[kind], width, rot); }
+  card(x: number, y: number, z: number, r: number, color: THREE.Color, k: number, a: number, add = 1, tex = 0, rot = 0) { this.cards.push(x, y, z, r, rot, color.r * k, color.g * k, color.b * k, a, add, tex); }
+  private bit(x: number, y: number, z: number, v: number, up: number, r0: number, r1: number, life: number, color: string, k: number, a: number, add: number, tex: number, grav = 0, drag = 2) {
+    if (this.bits.length > 700) return;
+    const h = Math.random() * 6.283, s = v * (0.3 + Math.random() * 0.7), c = lin(color);
+    this.bits.push({ x, y, z, vx: Math.cos(h) * s, vy: up * (0.5 + Math.random() * 0.6), vz: Math.sin(h) * s, r0, r1, spin: rnd(-1, 1), rot: Math.random() * 6, t: 0, life: life * rnd(0.7, 1.2), r: c.r * k, g: c.g * k, b: c.b * k, a, add, tex, grav, drag });
   }
-  ping(x: number, y: number, color: string, r = 0.9) { this.rings.push({ x, y, r, color, t: 0, life: 0.45, fill: false }); }
-  private burst(x: number, y: number, color: string, n: number, v: number, r: number) {
-    if (this.bits.length > 350) return;
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * 7, s = v * (0.3 + Math.random() * 0.7);
-      this.bits.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, color, t: 0, life: 0.25 + Math.random() * 0.4, r });
+  flash(x: number, y: number, z: number, color: string, k: number, r: number, life: number) { this.flashes.push({ x, y, z, c: lin(color), k, r, t: 0, life }); }
+  ping(x: number, z: number, color: string, r = 0.9) { this.pings.push({ x, z, r, c: lin(color), t: 0, life: 0.5 }); }
+
+  shot(a: P3, b: P3, f: FactionId, heavy: boolean, melee: boolean) {
+    const [hot, body] = FIRE[f];
+    if (melee) {
+      for (let i = 0; i < 5; i++) this.bit(...b, 2.4, 1.6, 0.07, 0.02, 0.3, hot, 3, 1, 1, 2, 7);
+      this.flashes.push({ x: b[0], y: b[1], z: b[2], c: lin(body), k: 1.4, r: 1.6, t: 0, life: 0.12 }); this.bit(...b, 0, 0, 0.36, 0.5, 0.12, hot, 1.4, 0.8, 1, 0); return;
     }
+    this.streaks.push({ a, b, c: lin(f === 'choir' ? body : hot), k: f === 'choir' ? 4 : 4.5, w: heavy ? 0.045 : 0.03, t: 0, life: f === 'choir' ? 0.24 : f === 'bloom' ? 0.2 : 0.13, style: f === 'compact' ? 0 : f === 'choir' ? 1 : 2 });
+    this.bit(...a, 0, 0, heavy ? 0.62 : 0.46, 0.3, 0.09, hot, 2, 1, 1, 0); this.flash(...a, body, 1.6, 2.4, 0.1);
+    this.bit(...b, 0, 0, 0.4, 0.6, 0.14, body, 1.5, 0.9, 1, 0); for (let i = 0; i < 3; i++) this.bit(...b, 2, 1.8, 0.055, 0.02, 0.3, hot, 3, 1, 1, 2, 7);
   }
-  step(dt: number) {
-    for (const a of [this.beams, this.bits, this.rings] as { t: number; life: number }[][]) {
-      let n = 0;
-      for (const p of a) if ((p.t += dt) < p.life) a[n++] = p;
-      a.length = n;
-    }
-    for (const b of this.bits) { b.x += b.vx * dt; b.y += b.vy * dt; b.vx *= 0.93; b.vy *= 0.93; }
+  launch(a: P3, f: FactionId) {
+    const [hot, body] = FIRE[f]; this.flash(...a, body, 5, 4, 0.2); this.bit(...a, 0, 0, 1.1, 0.7, 0.14, hot, 2.4, 1, 1, 0);
+    for (let i = 0; i < 6; i++) this.bit(...a, 0.8, 0.7, 0.25, 0.8, 0.9, f === 'compact' ? '#4a4845' : body, f === 'compact' ? 1 : 0.35, 0.4, f === 'compact' ? 0 : 1, 1);
   }
-  draw(c: CanvasRenderingContext2D) {
-    c.lineCap = 'round';
-    for (const r of this.rings) {
-      const k = r.t / r.life, rad = r.r * (0.25 + 0.75 * Math.sqrt(k));
-      c.beginPath(); c.arc(r.x, r.y, rad, 0, 7);
-      if (r.fill) { c.fillStyle = rgba(r.color, 0.35 * (1 - k)); c.fill(); }
-      c.strokeStyle = rgba(r.color, 1 - k); c.lineWidth = 0.09; c.stroke();
-    }
-    for (const b of this.beams) {
-      const k = 1 - b.t / b.life;
-      c.beginPath(); c.moveTo(b.x0, b.y0); c.lineTo(b.x1, b.y1);
-      c.strokeStyle = rgba(b.color, 0.35 * k); c.lineWidth = b.w * 3.2; c.stroke();
-      c.strokeStyle = `rgba(255,255,255,${0.85 * k})`; c.lineWidth = b.w; c.stroke();
-    }
+  blast(x: number, z: number, r: number, f: FactionId, big = 1) {
+    const [hot, body] = FIRE[f], y = 0.35, n = Math.round(9 * big), dust = f === 'compact' ? '#25221f' : f === 'bloom' ? '#2b3418' : '#2a2640';
+    this.flash(x, 1.1, z, body, 9 * big, r * 3.4 + 1.5, 0.45); this.bit(x, y + 0.3, z, 0, 0, r * 1.3, r * 1.7, 0.2, hot, 3, 1, 1, 0);
+    for (let i = 0; i < n; i++) this.bit(x + rnd(-r, r) * 0.4, y, z + rnd(-r, r) * 0.4, r * 1.6, 1.2, r * 0.45, r * 0.85, 0.42, i % 2 ? hot : body, 1.7, 0.85, 1, 1, 0, 3);
+    for (let i = 0; i < n; i++) this.bit(x + rnd(-r, r) * 0.5, y, z + rnd(-r, r) * 0.5, r * 0.8, 1.1, r * 0.4, r * 1.2, 1.3 * big, dust, 1, 0.6, 0, 1, -0.2, 1.6);
+    for (let i = 0; i < n * 1.6; i++) this.bit(x, y, z, r * 4, 4.5, 0.075, 0.02, 0.7, hot, 4, 1, 1, 2, 9, 0.6);
+    this.scar(x, z, r * 1.25); this.pings.push({ x, z, r: r * 1.6, c: lin(body), t: 0, life: 0.35 });
+  }
+  death(x: number, y: number, z: number, size: number, f: FactionId, building: boolean) {
+    if (building) { this.blast(x, z, size * 0.9, f, 2.2); for (let i = 0; i < 16; i++) this.bit(x + rnd(-size, size), 0.5, z + rnd(-size, size), 0.3, 1.1, 0.7, 1.7, 3.2, '#1b1a1c', 1, 0.7, 0, 1, -0.25, 0.9); return; }
+    const [hot, body] = FIRE[f], dust = f === 'compact' ? '#23211f' : f === 'bloom' ? '#5b2030' : '#2b2744';
+    this.flash(x, y + 0.6, z, body, 4, 3, 0.25); this.bit(x, y + 0.3, z, 0, 0, size * 2, size * 2.6, 0.2, hot, 2.2, 1, 1, 0);
+    for (let i = 0; i < 5; i++) { this.bit(x, y + 0.3, z, 1.2, 0.9, size * 0.7, size * 1.1, 0.35, i % 2 ? hot : body, 1.5, 0.8, 1, 1); this.bit(x, y + 0.3, z, 0.8, 0.8, size * 0.6, size * 1.7, 1.2, dust, 1, 0.55, 0, 1, -0.15, 1.6); }
+    for (let i = 0; i < 9; i++) this.bit(x, y + 0.3, z, 3.4, 3.6, 0.07, 0.03, 0.6, i % 3 ? hot : dust, i % 3 ? 3 : 1, 1, i % 3 ? 1 : 0, 2, 9, 0.6);
+    this.scar(x, z, size * 1.7);
+  }
+  /** Slow plume from chimneys and damaged buildings. */
+  smoke(x: number, y: number, z: number, fire = false) { this.bit(x, y, z, 0.12, 0.75, 0.16, 0.62, 2.4, '#33343a', 1, 0.34, 0, 1, -0.12, 0.3); if (fire) for (let i = 0; i < 2; i++) this.bit(x + rnd(-0.2, 0.2), y - 0.2, z + rnd(-0.2, 0.2), 0.2, 0.9, 0.24, 0.07, 0.55, i ? '#ff6a26' : '#ffb765', 1.7, 0.8, 1, 1); }
+  spark(x: number, y: number, z: number, color: string) { this.bit(x, y, z, 1.6, 1.8, 0.055, 0.02, 0.45, color, 3.5, 1, 1, 2, 7); }
+  private scar(x: number, z: number, r: number) { if (this.scars.length > 60) this.scars.shift(); this.scars.push({ x, z, r, t: 0, life: 26, rot: Math.random() * 6 }); }
+
+  step(dt: number, view: [number, number, number, number]) {
+    for (const a of [this.bits, this.streaks, this.flashes, this.pings, this.scars] as { t: number; life: number }[][]) { let n = 0; for (const p of a) if ((p.t += dt) < p.life) a[n++] = p; a.length = n; }
     for (const b of this.bits) {
-      c.fillStyle = rgba(b.color, 1 - b.t / b.life);
-      c.fillRect(b.x - b.r / 2, b.y - b.r / 2, b.r, b.r);
+      const k = Math.exp(-b.drag * dt); b.vx *= k; b.vz *= k; if (b.grav <= 0) b.vy *= k; b.vy -= b.grav * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; b.rot += b.spin * dt;
+      if (b.y < 0.04) { b.y = 0.04; b.vy *= -0.35; }
     }
+    this.drift += dt * 9;
+    while (this.drift > 1) { this.drift--; const x = rnd(view[0], view[2]), z = rnd(view[1], view[3]); if (this.bits.length < 420) this.bits.push({ x, y: rnd(0.1, 1.5), z, vx: rnd(0.15, 0.5), vy: rnd(0.1, 0.4), vz: rnd(-0.1, 0.15), r0: rnd(0.025, 0.05), r1: 0.02, spin: 0, rot: 0, t: 0, life: rnd(3, 6), r: 2.4, g: 0.6, b: 0.14, a: 0.75, add: 1, tex: 2, grav: 0, drag: 0 }); }
+  }
+  /** Queues everything alive this frame. Call after the renderer has added its own marks. */
+  draw() {
+    const dark = lin('#020203');
+    for (const s of this.scars) this.mark('scorch', s.x, s.z, s.r, dark, 1, 0.8 * Math.min(1, (s.life - s.t) / 6), 0, s.rot, s.r, 0.02);
+    for (const p of this.pings) { const k = p.t / p.life; this.mark('ring', p.x, p.z, p.r * (0.3 + 0.7 * Math.sqrt(k)), p.c, 1, 1 - k, 0.08); }
+    for (const b of this.bits) { const k = b.t / b.life, fade = b.tex === 1 ? Math.min(1, k * 6) * (1 - k) : 1 - k * k; this.cards.push(b.x, b.y, b.z, b.r0 + (b.r1 - b.r0) * k, b.rot, b.r, b.g, b.b, b.a * fade, b.add, b.tex); }
+    for (const s of this.streaks) { const k = s.t / s.life; this.lines.push(...s.a, ...s.b, s.c.r * s.k, s.c.g * s.k, s.c.b * s.k, 1, s.w, k, s.style); }
+    const L = [...this.flashes].sort((p, q) => q.k * (1 - q.t / q.life) - p.k * (1 - p.t / p.life));
+    for (let i = 0; i < LIGHTS; i++) { const f = L[i], v = shared.uLP.value[i], c = shared.uLC.value[i]; if (!f) { c.set(0, 0, 0); continue; } const k = f.k * (1 - f.t / f.life) ** 2; v.set(f.x, f.y, f.z, f.r); c.set(f.c.r * k, f.c.g * k, f.c.b * k); this.mark('glow', f.x, f.z, f.r * 0.8, f.c, k * 0.09, 1); }
+    this.marks.commit(); this.cards.commit(); this.lines.commit();
   }
 }

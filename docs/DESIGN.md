@@ -7,7 +7,7 @@
 | Platform | Phone browser first. The same code can be wrapped for the App Store later. |
 | Opponent | AI skirmish. Three difficulty levels, no resource cheating, same fog as the player. |
 | Match | 5 to 10 minutes, streamlined economy, five building types |
-| Look | Landscape, 2D neon vector, dark tone |
+| Look | Landscape, tilted 3D battlefield in the Blacksite style, dark tone |
 | Controls | Tap plus squad buttons |
 | Roster | Five fighters and a worker per faction |
 | Vision | Fog of war. Enemy buildings you have seen stay marked. |
@@ -38,13 +38,14 @@ Cinder is gathered by workers automatically. Ichor comes from a tap building on 
 
 ## Technical choices
 
-- **No game engine.** Canvas 2D with pre-drawn glow sprites keeps the download small and starts instantly.
+- **No game engine.** three.js draws the battlefield and everything else is ours. Models, textures, icons and effects are all generated in code, so there are no art files to download.
+- **Built for phones.** All units share one material and each model is drawn in a single call however many copies are on screen. Three quality levels exist: the game starts high and steps down by itself if frames run late, or the player can pick one on the home screen.
 - **The simulation is separate and repeatable.** Fixed 20 steps a second, seeded randomness, and every action is a plain command. That allows headless tests, AI against AI balance runs, and online play later by exchanging commands.
 - **Flow-field pathing.** One path calculation serves every unit going to the same place.
 
 ## Art direction samples
 
-Mockups, not the live game, each showing the same battle built from the same original 3D models in `art/`. Render them again with `node art/shoot.mjs`.
+Blacksite was chosen and is what the game now looks like. These are the original mockups, each showing the same battle built from the same original 3D models. Render them again with `node art/shoot.mjs`.
 
 1. [Forged Neon](art/1-forged-neon.jpg): night, dark metal, glowing edges
 2. [Ember Dusk](art/2-ember-dusk.jpg): low sun, worn paint, real shadows

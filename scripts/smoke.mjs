@@ -8,22 +8,24 @@ const server = await preview({ preview: { port: 4179, strictPort: true } });
 const browser = await chromium.launch(), fails = [];
 const check = (n, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${n} ${extra}`); if (!ok) fails.push(n); };
 
-async function phone(name, device, faction, full) {
+/** `part` 1 covers the camera and building, part 2 covers fighting. They run side by side to save time. */
+async function phone(name, device, faction, part) {
   const ctx = await browser.newContext({ ...device }), page = await ctx.newPage(), cdp = await ctx.newCDPSession(page), errors = [];
   page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push(m.text()));
-  const shot = n => page.screenshot({ path: `${out}/${name}-${n}.png` });
+  // The checks run on the light picture because there is no graphics chip here; screenshots use the full one.
+  const quality = m => page.evaluate(q => { if (window.game) { game.r.s.mode = q; game.r.resize(); game.r.draw(1, 0.016); } }, m);
+  const shot = async (n, full = false) => { if (full) await quality('high'); await page.screenshot({ path: `${out}/${name}-${n}.png` }); if (full) await quality('auto'); };
   const touch = (type, ...pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
   const g = f => page.evaluate(f);
-  const at = (x, y) => page.evaluate(([a, b]) => window.game.r.cam.toScreen(a, b), [x, y]);
   await page.goto('http://localhost:4179/?debug'); await page.waitForTimeout(500);
-  if (full) await shot('home');
+  if (part === 1) await shot('home');
   await page.getByRole('button', { name: 'Play', exact: true }).tap();
   await page.getByRole('radio', { name: faction }).first().tap(); await page.waitForTimeout(150);
   await shot('setup');
   const sb = await page.getByRole('button', { name: 'Start match' }).boundingBox();
   check(`${name}: Start match is on screen`, sb && sb.y >= 0 && sb.y + sb.height <= page.viewportSize().height);
   await page.getByRole('button', { name: 'Start match' }).tap(); await page.waitForTimeout(900);
-  await shot('start');
+  await shot('start', true);
   // The base must sit in the clear middle of the screen, not under a button or against an edge.
   const spot = await g(() => { const b = game.world.buildings[0], h = b.def.size / 2, [l, t] = game.r.cam.toScreen(b.x - h, b.y - h), [r, d] = game.r.cam.toScreen(b.x + h, b.y + h), over = [...document.querySelectorAll('.res,.nav,.tabs,.pad,.tip')].filter(e => { const q = e.getBoundingClientRect(); return q.width && l < q.right && r > q.left && t < q.bottom && d > q.top; }).map(e => e.className); return { cx: (l + r) / 2 / innerWidth, cy: (t + d) / 2 / innerHeight, over }; });
   check(`${name}: base starts centered and uncovered`, Math.abs(spot.cx - 0.5) < 0.06 && Math.abs(spot.cy - 0.5) < 0.12 && !spot.over.length, JSON.stringify(spot));
@@ -38,16 +40,19 @@ async function phone(name, device, faction, full) {
   check(`${name}: HUD fits`, !hits.length, hits.join(', '));
   const clipped = await g(() => [...document.querySelectorAll('.nm')].filter(e => e.scrollWidth > e.parentElement.clientWidth + 1).map(e => e.textContent));
   check(`${name}: unit names fit`, !clipped.length, clipped.join(', '));
-  if (!full) { check(`${name}: no errors`, !errors.length, errors.join(' | ')); await ctx.close(); return; }
+  if (!part) { check(`${name}: no errors`, !errors.length, errors.join(' | ')); await ctx.close(); return; }
 
+  if (part === 1) {
   const cam0 = await g(() => ({ x: game.r.cam.x, z: game.r.cam.zoom }));
-  await touch('touchStart', [W / 2, H / 2]); for (let i = 1; i <= 8; i++) await touch('touchMove', [W / 2 - i * 15, H / 2]); await page.waitForTimeout(90); await touch('touchEnd');
+  // Fingers do not wait for the game to keep up, so neither does this.
+  await Promise.all([touch('touchStart', [W / 2, H / 2]), ...[1, 2, 3, 4, 5, 6, 7, 8].map(i => touch('touchMove', [W / 2 - i * 15, H / 2]))]); await page.waitForTimeout(90); await touch('touchEnd');
   check('one finger pans', (await g(() => game.r.cam.x)) > cam0.x + 1);
   await touch('touchStart', [W / 2 - 40, H / 2], [W / 2 + 40, H / 2]); for (let i = 1; i <= 6; i++) await touch('touchMove', [W / 2 - 40 - i * 6, H / 2], [W / 2 + 40 + i * 6, H / 2]); await touch('touchEnd');
   check('pinch zooms', (await g(() => game.r.cam.zoom)) > cam0.z * 1.2);
   await page.getByRole('button', { name: 'Go to base' }).tap(); await page.waitForTimeout(700);
   check('base button returns home', await g(() => Math.abs(game.r.cam.x - game.world.buildings[0].x) < 0.3));
   await g(() => { game.r.cam.zoom = 30; const c = game.world.buildings[0]; game.look(c.x, c.y); });
+  }
 
   await page.locator('.card').first().tap(); await page.waitForTimeout(200);
   check('tapping a card trains', (await g(() => game.world.buildings[0].queue.length)) === 1);
@@ -55,6 +60,8 @@ async function phone(name, device, faction, full) {
   check('build shows a placement ghost', await g(() => !!game.view.ghost && game.view.ghost.ok)); await shot('place');
   await page.getByRole('button', { name: 'Build here' }).tap(); await page.waitForTimeout(200);
   check('confirm places the building', (await g(() => game.world.buildings.filter(b => b.team === 0).length)) === 2);
+
+  if (part === 1) { check(`${name}: no errors`, !errors.length, errors.join(' | ')); await ctx.close(); return; }
 
   // Skip ahead with a real army so the fight controls can be exercised.
   await g(() => { const t = game.world.teams[0]; t.cinder = 6000; t.ichor = 3000; for (let i = 0; i < 20 * 30; i++) game.tick(); });
@@ -74,8 +81,9 @@ async function phone(name, device, faction, full) {
   await page.getByRole('button', { name: 'Squad 1' }).tap(); await page.getByRole('button', { name: 'Clear selection' }).tap(); await page.getByRole('button', { name: 'Squad 1' }).tap();
   check('squads save and recall', (await g(() => game.view.selected.size)) === army);
   await g(() => { const u = game.world.units.find(v => v.team === 0 && v.def.role !== 'worker'); game.look(u.x, u.y); }); await page.waitForTimeout(150);
-  await shot('army');
-  const c = await g(() => ({ x: game.r.cam.x, y: game.r.cam.y })), [tx, ty] = await at(c.x + 2, c.y - 2);
+  await shot('army', true);
+  // Open ground near the army: nothing to tap by accident, and clear of the interface.
+  const [tx, ty] = await g(() => { const w = game.world, c = game.r.cam; for (let r = 2; r < 7; r += 0.5) for (let a = 0; a < 6.28; a += 0.4) { const x = c.x + Math.cos(a) * r, y = c.y + Math.sin(a) * r, [sx, sy] = c.toScreen(x, y); if (sx < 40 || sy < 70 || sx > c.vw - 40 || sy > c.vh - 110 || w.map.wall[w.cell(x, y)] || [...w.units, ...w.nodes].some(u => Math.hypot(u.x - x, u.y - y) < 2) || [...w.buildings, ...w.wells].some(b => Math.hypot(b.x - x, b.y - y) < 3.2)) continue; return [sx, sy]; } throw new Error('no open ground on screen'); });
   await page.touchscreen.tap(tx, ty); await page.waitForTimeout(120);
   check('tapping ground advances', await g(() => [...game.view.selected].some(i => { const o = game.world.byId.get(i).order; return o.t === 'move' && !o.run; })));
   await page.waitForTimeout(400);
@@ -91,7 +99,7 @@ async function phone(name, device, faction, full) {
   check('hold and drag box-selects', (await g(() => game.view.selected.size)) > 0);
   await page.getByRole('button', { name: 'Army' }).tap(); await page.getByRole('button', { name: 'Attack' }).tap();
   await g(() => { for (let i = 0; i < 20 * 60 && game.world.teams[1].stats.lost + game.world.teams[0].stats.lost < 3; i++) game.tick(); const u = game.world.units.find(v => v.team === 0 && v.target) ?? game.world.units.find(v => v.team === 0 && v.def.role !== 'worker'); if (u) game.look(u.x, u.y); });
-  await page.waitForTimeout(700); await shot('battle');
+  await page.waitForTimeout(700); await shot('battle', true);
   const fps = await g(() => new Promise(ok => { let n = 0; const t = performance.now(); const f = () => { if (++n < 90) requestAnimationFrame(f); else ok((n * 1000) / (performance.now() - t)); }; requestAnimationFrame(f); }));
   console.log(`     about ${Math.round(fps)} frames per second here (software rendering)`);
   await g(() => { const w = game.world; for (const v of w.buildings.filter(b => b.team === 1 && b.def.role === 'core')) w.damage(null, 'siege', 1e5, v); });
@@ -102,9 +110,10 @@ async function phone(name, device, faction, full) {
 }
 const D = devices, small = { ...D['iPhone SE landscape'], viewport: { width: 667, height: 325 } };
 await Promise.all([
-  phone('iphone15', D['iPhone 15 landscape'], /Compact/, true),
-  phone('small', small, /Bloom/, false),
-  phone('portrait', D['iPhone 15'], /Choir/, false),
+  phone('controls', D['iPhone 15 landscape'], /Compact/, 1),
+  phone('combat', D['iPhone 15 landscape'], /Compact/, 2),
+  phone('small', small, /Bloom/, 0),
+  phone('portrait', D['iPhone 15'], /Choir/, 0),
 ]);
 await browser.close(); await new Promise(ok => server.httpServer.close(ok));
 if (fails.length) { console.error(`${fails.length} failed`); process.exit(1); }

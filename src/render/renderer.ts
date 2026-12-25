@@ -1,317 +1,219 @@
-import { BUILDINGS } from '../sim/data.ts';
-import type { BuildingDef } from '../sim/data.ts';
+// Turns the state of a match into a picture: 3D scene below, thin 2D layer for bars and lines above.
+import * as THREE from 'three';
+import { BUILDINGS, FACTIONS, TICK, UNITS } from '../sim/data.ts';
+import type { BuildingDef, FactionId } from '../sim/data.ts';
 import { isAir } from '../sim/world.ts';
 import type { Building, Team, Unit, World } from '../sim/world.ts';
-import { Fx } from './fx.ts';
-import { factionColor, rgba, sprite } from './sprites.ts';
+import { Camera, VIEW } from './camera.ts';
+import { Fx, lin } from './fx.ts';
+import { FIRE, FOE, FRIEND, GOLD, ICHOR, ORE, rgba } from './palette.ts';
+import { stage } from './stage.ts';
+import type { Stage } from './stage.ts';
+import { Batch, shared } from './surface.ts';
+import { RIM, makeTerrain } from './terrain.ts';
+import type { Terrain } from './terrain.ts';
 
-export const FRIEND = '#5ce1ff', FOE = '#ff4d5e', ORE = '#ff7a3d', ICHOR = '#5b8cff';
+export { FOE, FRIEND, GOLD, ORE };
 export interface Ghost { def: BuildingDef; cx: number; cy: number; ok: boolean }
 export interface ViewState {
   me: Team; selected: Set<number>; ghost: Ghost | null;
   box: { x0: number; y0: number; x1: number; y1: number } | null;
 }
-
-/** Rocky border drawn past the playable area, in tiles. It lets any spot on the map be centered. */
-const RIM = 14;
-
-export class Camera {
-  x = 0; y = 0; zoom = 30; vw = 1; vh = 1; mapW = 1; mapH = 1;
-  /** Screen space covered by the interface at the top and bottom, in pixels. */
-  top = 0; bottom = 0;
-  private goal: { x: number; y: number } | null = null;
-  resize(w: number, h: number) { this.vw = w; this.vh = h; this.clamp(); }
-  get minZoom() { return Math.max(12, Math.min(this.vw / (this.mapW + 4), this.vh / (this.mapH + 4))); }
-  clamp() {
-    this.zoom = Math.max(this.minZoom, Math.min(74, this.zoom));
-    const hold = (v: number, size: number, half: number) => { const m = Math.min(size / 2, Math.max(0, half - RIM + 1)); return Math.max(m, Math.min(size - m, v)); };
-    const shift = this.shift();
-    this.x = hold(this.x, this.mapW, this.vw / this.zoom / 2);
-    this.y = hold(this.y - shift, this.mapH, this.vh / this.zoom / 2) + shift;
-  }
-  /** How far the camera sits from its subject, so the subject lands in the uncovered part of the screen. */
-  private shift() { return (this.bottom - this.top) / 2 / this.zoom; }
-  /** Center a spot in the part of the screen the interface leaves clear. */
-  look(x: number, y: number, glide = false) {
-    if (glide) { this.goal = { x, y }; return; }
-    this.goal = null; this.x = x; this.y = y + this.shift(); this.clamp();
-  }
-  stop() { this.goal = null; }
-  step(dt: number) {
-    if (!this.goal) return;
-    const { x, y } = this.goal, ox = this.x, oy = this.y, k = 1 - Math.exp(-dt * 11);
-    this.x += (x - this.x) * k; this.y += (y + this.shift() - this.y) * k; this.clamp();
-    if (Math.abs(this.x - ox) + Math.abs(this.y - oy) < 0.004) this.goal = null;
-  }
-  toWorld(sx: number, sy: number): [number, number] { return [(sx - this.vw / 2) / this.zoom + this.x, (sy - this.vh / 2) / this.zoom + this.y]; }
-  toScreen(x: number, y: number): [number, number] { return [(x - this.x) * this.zoom + this.vw / 2, (y - this.y) * this.zoom + this.vh / 2]; }
-}
-
-const BG = 22; // baked ground pixels per tile
+/** What the eye remembers about a unit between frames: smoothed facing, travel, kick and damage. */
+interface Seen { yaw: number; dist: number; kick: number; flash: number; hp: number; x: number; y: number; aim: number; frame: number; puff: number }
+const FLY = 1.55;
+/** Height shots leave from, by role. */
+const MUZZLE: Record<string, number> = { worker: 0.3, front: 0.45, ranged: 0.6, raider: 0.42, siege: 0.8, flyer: 0, turret: 1.15 };
+const turn = (a: number, b: number, k: number) => { let d = (b - a) % 6.28318; if (d > 3.14159) d -= 6.28318; if (d < -3.14159) d += 6.28318; return a + d * k; };
+const spot = (n: number) => { const v = Math.sin(n * 91.7) * 43758.5; return v - Math.floor(v); };
+const WHITE = new THREE.Color('#ffffff'), GREY = new THREE.Color('#1b2028'), GOOD = new THREE.Color('#38d977'), BAD = new THREE.Color('#ff3b4e'), BLACK = new THREE.Color('#000000');
 
 export class Renderer {
-  canvas: HTMLCanvasElement; c: CanvasRenderingContext2D; cam = new Camera(); fx = new Fx();
-  world: World; view: ViewState; dpr = 1; time = 0;
-  private ground: HTMLCanvasElement; private fog: HTMLCanvasElement; private fogPx: ImageData; private fogA: Float32Array;
-  private mire: HTMLCanvasElement; private mireV = -1; private miniBase: HTMLCanvasElement;
+  canvas: HTMLCanvasElement; over = document.createElement('canvas'); cam = new Camera(); fx: Fx; world: World; view: ViewState; time = 0;
+  private s: Stage; private land: Terrain; private batches = new Map<string, Batch>(); private eye = new Map<number, Seen>(); private c: CanvasRenderingContext2D; private frame = 0; private dpr = 1;
+  private state: THREE.DataTexture; private px: Uint8Array<ArrayBuffer>; private fogA: Float32Array; private mireA: [Float32Array, Float32Array];
+  private fog = document.createElement('canvas'); private fogPx: ImageData; private miniBase = document.createElement('canvas');
+  private rocks: { x: number; y: number; z: number; r: number; a: number; k: number }[] = [];
 
-  constructor(canvas: HTMLCanvasElement, world: World, view: ViewState) {
-    this.canvas = canvas; this.c = canvas.getContext('2d', { alpha: false })!;
-    this.world = world; this.view = view;
-    const { w, h } = world.map;
-    this.cam.mapW = w; this.cam.mapH = h;
-    this.ground = this.bakeGround();
-    this.fog = document.createElement('canvas'); this.fog.width = w + RIM * 2; this.fog.height = h + RIM * 2;
-    this.fogPx = new ImageData(w + RIM * 2, h + RIM * 2); this.fogA = new Float32Array(w * h).fill(1);
-    this.mire = document.createElement('canvas'); this.mire.width = w; this.mire.height = h;
-    this.miniBase = document.createElement('canvas'); this.miniBase.width = w; this.miniBase.height = h;
-    const mc = this.miniBase.getContext('2d')!;
-    mc.fillStyle = '#10131f'; mc.fillRect(0, 0, w, h); mc.fillStyle = '#2f3654';
-    for (let i = 0; i < w * h; i++) if (world.map.wall[i]) mc.fillRect(i % w, (i / w) | 0, 1, 1);
-    this.resize();
+  constructor(world: World, view: ViewState) {
+    this.world = world; this.view = view; this.s = stage(); this.canvas = this.s.canvas; this.over.className = 'over'; this.c = this.over.getContext('2d')!;
+    const { w, h } = world.map; this.cam.mapW = w; this.cam.mapH = h;
+    this.land = makeTerrain(this.s.gl, world.map); this.s.scene.add(this.land.mesh); this.s.onRestore = () => this.land.repaint();
+    this.fx = new Fx(this.s.scene); this.fx.height = this.land.height;
+    const W = w + RIM * 2, H = h + RIM * 2; this.px = new Uint8Array(W * H * 4); this.state = new THREE.DataTexture(this.px, W, H); this.state.magFilter = this.state.minFilter = THREE.LinearFilter;
+    shared.uState.value = this.state; shared.uMap.value.set(RIM, RIM, 1 / W, 1 / H); shared.uFogOn.value = 1;
+    this.fogA = new Float32Array(w * h).fill(1); this.mireA = [new Float32Array(w * h), new Float32Array(w * h)];
+    this.fog.width = this.miniBase.width = w; this.fog.height = this.miniBase.height = h; this.fogPx = new ImageData(w, h);
+    const m = this.miniBase.getContext('2d')!; m.fillStyle = '#23262c'; m.fillRect(0, 0, w, h); m.fillStyle = '#5b616b'; for (let i = 0; i < w * h; i++) if (world.map.wall[i]) m.fillRect(i % w, (i / w) | 0, 1, 1);
+    this.scatter(); for (let i = 0; i < 40; i++) this.sight(0.1);
+  }
+  /** Loose stone. Anything big enough to look solid sits on ground that already is. */
+  private scatter() {
+    const { w, h, wall } = this.world.map;
+    for (let i = 0; i < 520; i++) {
+      const x = -RIM + spot(i) * (w + RIM * 2), z = -RIM + spot(i + 0.5) * (h + RIM * 2), cx = Math.floor(x), cy = Math.floor(z), off = cx < 0 || cy < 0 || cx >= w || cy >= h, solid = off || wall[cy * w + cx];
+      const r = solid ? 0.12 + spot(i + 0.2) ** 2 * 0.5 : 0.04 + spot(i + 0.2) ** 3 * 0.11; if (!solid && spot(i + 0.7) > 0.7) continue;
+      this.rocks.push({ x, z, r, y: this.land.height(x, z) + r * 0.1, a: spot(i + 0.9) * 6.28, k: i % 4 });
+    }
+  }
+  dispose() {
+    for (const b of this.batches.values()) b.dispose(); this.fx.dispose(); this.land.mesh.removeFromParent(); this.land.dispose(); this.state.dispose(); this.s.onRestore = null; shared.uFogOn.value = 0;
+    this.canvas.remove(); this.over.remove();
   }
   resize() {
-    const r = this.canvas.getBoundingClientRect();
-    this.dpr = Math.min(2, window.devicePixelRatio || 1);
-    this.canvas.width = Math.round(r.width * this.dpr); this.canvas.height = Math.round(r.height * this.dpr);
-    this.cam.resize(r.width, r.height);
+    const r = this.canvas.parentElement!.getBoundingClientRect(); if (!r.width || !r.height) return;
+    this.s.resize(r.width, r.height); this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.over.width = Math.round(r.width * this.dpr); this.over.height = Math.round(r.height * this.dpr); this.cam.resize(r.width, r.height);
   }
   /** Mirror matches recolor the other side so the armies stay easy to tell apart. */
   alt(team: Team) { return team !== this.view.me && this.world.teams[0].faction === this.world.teams[1].faction; }
-  color(team: Team) { return factionColor(this.world.teams[team].faction, this.alt(team)); }
+  color(team: Team) { const f = FACTIONS[this.world.teams[team].faction]; return this.alt(team) ? f.alt : f.color; }
+  private batch(name: string, f: FactionId = 'compact', alt = false, seed?: number): Batch {
+    const key = `${name}|${alt}|${seed ?? ''}`; let b = this.batches.get(key);
+    if (!b) { b = new Batch(this.s.scene, this.s.model(name, f, alt, seed), this.s.surface, this.s.depth); this.batches.set(key, b); } return b;
+  }
+  private visible(x: number, y: number) { return this.world.teams[this.view.me].visible[this.world.cell(x, y)] !== 0; }
+  /** Height of a unit's middle, for aiming taps at what is drawn. */
+  lift(u: Unit) { return isAir(u) ? FLY : 0.25; }
 
-  private bakeGround(): HTMLCanvasElement {
-    const { w: mw, h: mh } = this.world.map, w = mw + RIM * 2, h = mh + RIM * 2, g = document.createElement('canvas');
-    g.width = w * BG; g.height = h * BG;
-    const c = g.getContext('2d')!;
-    c.fillStyle = '#0d101c'; c.fillRect(0, 0, g.width, g.height);
-    // Cheap repeatable noise, so a map always looks the same.
-    let s = w * 73 + h; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
-    for (let i = 0; i < 170; i++) {
-      const x = rnd() * g.width, y = rnd() * g.height, r = (2 + rnd() * 6) * BG, k = c.createRadialGradient(x, y, 0, x, y, r);
-      k.addColorStop(0, i % 3 ? 'rgba(52,60,104,.17)' : 'rgba(96,44,60,.14)'); k.addColorStop(1, 'rgba(0,0,0,0)');
-      c.fillStyle = k; c.fillRect(x - r, y - r, r * 2, r * 2);
+  consume(events: World['events']) {
+    const me = this.view.me;
+    for (const e of events) {
+      if (e.k === 'alert' || e.k === 'over' || e.k === 'upgraded') continue;
+      if (e.k === 'shot' || e.k === 'launch') { const s = this.eye.get(e.id); if (s) s.kick = 1; }
+      const x = e.k === 'shot' ? e.x1 : e.x, y = e.k === 'shot' ? e.y1 : e.y, f = this.world.teams[e.team].faction;
+      if (e.team !== me && !this.visible(x, y)) continue;
+      if (e.k === 'shot' || e.k === 'launch') {
+        const u = UNITS[e.def], role = u?.role ?? 'turret', x0 = e.k === 'shot' ? e.x0 : e.x, y0 = e.k === 'shot' ? e.y0 : e.y, a = e.k === 'shot' ? Math.atan2(y - y0, x - x0) : this.eye.get(e.id)?.yaw ?? 0, reach = u ? u.radius * 1.25 : 0.95;
+        const from: [number, number, number] = [x0 + Math.cos(a) * reach, role === 'flyer' ? FLY - 0.1 : MUZZLE[role], y0 + Math.sin(a) * reach];
+        if (e.k === 'launch') { this.fx.launch(from, f); continue; }
+        this.fx.shot(from, [x, e.air ? FLY : 0.4, y], f, (u?.damage ?? 17) > 15, !!u && u.range < 2.2 && role !== 'raider' || role === 'worker');
+      } else if (e.k === 'blast') this.fx.blast(e.x, e.y, e.r, f);
+      else if (e.k === 'death') this.fx.death(e.x, UNITS[e.def]?.role === 'flyer' ? FLY : 0, e.y, e.size, f, e.building);
+      else this.fx.ping(e.x, e.y, FIRE[f][0], e.k === 'built' ? 2.6 : 0.9);
     }
-    c.strokeStyle = 'rgba(120,140,210,.055)'; c.lineWidth = 1;
-    for (let x = 0; x <= w; x += 2) { c.beginPath(); c.moveTo(x * BG, 0); c.lineTo(x * BG, g.height); c.stroke(); }
-    for (let y = 0; y <= h; y += 2) { c.beginPath(); c.moveTo(0, y * BG); c.lineTo(g.width, y * BG); c.stroke(); }
-    c.strokeStyle = 'rgba(255,120,70,.1)';
-    for (let i = 0; i < 44; i++) {
-      let x = rnd() * g.width, y = rnd() * g.height, a = rnd() * 6;
-      c.beginPath(); c.moveTo(x, y);
-      for (let k = 0; k < 7; k++) { a += rnd() * 1.4 - 0.7; x += Math.cos(a) * BG * 0.8; y += Math.sin(a) * BG * 0.8; c.lineTo(x, y); }
-      c.stroke();
-    }
-    for (let i = 0; i < 260; i++) { c.fillStyle = `rgba(150,165,220,${rnd() * 0.2})`; c.fillRect(rnd() * g.width, rnd() * g.height, 2, 2); }
-    // Walls: traced as smooth ellipses with a lit rim.
-    const { walls } = this.world.map.def;
-    const shapes = walls.flatMap(([x, y, rx, ry]) => [[x + RIM, y + RIM, rx, ry], [mw - x + RIM, mh - y + RIM, rx, ry]]);
-    const trace = (grow: number) => { for (const [x, y, rx, ry] of shapes) { c.beginPath(); c.ellipse(x * BG, y * BG, (rx + grow) * BG, (ry + grow) * BG, 0, 0, 7); c.fill(); } border(grow); };
-    // The same rock closes off the map: a rough ring just outside the playable area.
-    const edge = (t: number) => 0.35 + 0.3 * Math.sin(t * 0.9) + 0.22 * Math.sin(t * 2.3 + 1);
-    const border = (grow: number) => {
-      c.beginPath(); c.rect(0, 0, g.width, g.height);
-      const pt = (x: number, y: number) => c.lineTo(x * BG, y * BG), o = -grow;
-      c.moveTo((RIM - edge(0) + o) * BG, (RIM - edge(0) + o) * BG);
-      for (let y = 0; y <= mh; y += 0.5) pt(RIM - edge(y) - o, RIM + y);
-      for (let x = 0; x <= mw; x += 0.5) pt(RIM + x, RIM + mh + edge(x + 40) + o);
-      for (let y = mh; y >= 0; y -= 0.5) pt(RIM + mw + edge(y + 90) + o, RIM + y);
-      for (let x = mw; x >= 0; x -= 0.5) pt(RIM + x, RIM - edge(x + 7) - o);
-      c.fill('evenodd');
-    };
-    c.shadowColor = '#4a63d8'; c.shadowBlur = 16; c.fillStyle = '#5b72d6'; trace(0.05); c.shadowBlur = 0;
-    c.fillStyle = '#141a30'; trace(-0.06); c.fillStyle = '#0d1122'; trace(-0.6); c.fillStyle = '#080a14'; trace(-1.2);
-    return g;
   }
 
-  private visible(x: number, y: number) { return this.world.teams[this.view.me].visible[this.world.cell(x, y)] !== 0; }
-
-  consume(events: { k: string }[]) {
-    for (const e of events as World['events']) {
-      if (!('x' in e) && e.k !== 'shot') continue;
-      if (e.k === 'alert' || e.k === 'launch') continue;
-      const x = e.k === 'shot' ? e.x1 : e.x, y = e.k === 'shot' ? e.y1 : e.y;
-      if (e.team !== this.view.me && !this.visible(x, y)) continue;
-      this.fx.add(e, this.color(e.team));
-    }
+  private recall(id: number, x: number, y: number, yaw: number, hp: number): Seen {
+    let s = this.eye.get(id); if (!s) { s = { yaw, dist: 0, kick: 0, flash: 0, hp, x, y, aim: 0, frame: 0, puff: Math.random() }; this.eye.set(id, s); }
+    if (hp < s.hp - 0.01) s.flash = Math.min(1, s.flash + 0.55); s.hp = hp; s.frame = this.frame; return s;
   }
 
   draw(alpha: number, dt: number) {
-    const { c, cam, world: w, view } = this;
-    this.time += dt; this.fx.step(dt); cam.step(dt);
-    const z = cam.zoom * this.dpr;
-    c.setTransform(1, 0, 0, 1, 0, 0);
-    c.fillStyle = '#05060b'; c.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    c.setTransform(z, 0, 0, z, this.canvas.width / 2 - cam.x * z, this.canvas.height / 2 - cam.y * z);
-    c.imageSmoothingEnabled = true;
-    c.drawImage(this.ground, -RIM, -RIM, w.map.w + RIM * 2, w.map.h + RIM * 2);
-    if (this.mireV !== w.mireVersion) this.bakeMire();
-    if (w.teams.some(t => t.faction === 'bloom')) { c.globalAlpha = 0.9; c.drawImage(this.mire, 0, 0, w.map.w, w.map.h); c.globalAlpha = 1; }
+    if (this.s.pace()) this.resize();
+    const { cam, world: w, view, fx } = this, me = view.me, now = (this.time += dt); this.frame++; shared.uTime.value = now % 900;
+    cam.step(dt); this.sight(dt);
+    const box = cam.bounds(1.5), on = (x: number, y: number, r = 0) => x > box[0] - r && x < box[2] + r && y > box[1] - r && y < box[3] + r; fx.step(dt, box);
+    for (const b of this.batches.values()) b.clear();
+    const lit = this.s.level.shadow > 0, blob = lit ? 0.45 : 0.75, ex = w.teams[me].explored, friend = lin(FRIEND), foe = lin(FOE);
 
-    const [x0, y0] = cam.toWorld(0, 0), [x1, y1] = cam.toWorld(cam.vw, cam.vh);
-    const on = (x: number, y: number, r: number) => x > x0 - r && x < x1 + r && y > y0 - r && y < y1 + r;
-    const ex = w.teams[view.me].explored;
-    for (const o of w.wells) if (on(o.x, o.y, 2) && ex[w.cell(o.x, o.y)] && !o.building) this.drawWell(o.x, o.y);
-    for (const n of w.nodes) if (on(n.x, n.y, 1) && ex[w.cell(n.x, n.y)]) this.drawOre(n.x, n.y, 0.55 + 0.45 * (n.amount / n.max), n.id);
-    for (const b of w.buildings) if (on(b.x, b.y, 3) && w.canSee(view.me, b)) this.drawBuilding(b);
-    // Enemy buildings remembered from earlier scouting.
-    for (const g of w.teams[view.me].seen.values()) {
-      const b = w.byId.get(g.id);
-      if (!on(g.x, g.y, 3) || (b && w.canSee(view.me, b))) continue;
-      const s = sprite(g.def.id, this.alt((1 - view.me) as Team));
-      c.globalAlpha = 0.45; c.drawImage(s.canvas, g.x - s.span / 2, g.y - s.span / 2, s.span, s.span); c.globalAlpha = 1;
+    for (const r of this.rocks) if (on(r.x, r.z)) this.batch('rock', 'compact', false, r.k).put(r.x, r.y, r.z, r.a, r.r, { phase: r.k });
+    for (const o of w.wells) if (on(o.x, o.y, 1) && ex[w.cell(o.x, o.y)]) { this.batch('well').put(o.x, 0, o.y, 0, 0.98); fx.mark('glow', o.x, o.y, 2.1, lin(ICHOR), 0.26 + 0.08 * Math.sin(now * 1.8 + o.x), 1); }
+    for (const n of w.nodes) if (on(n.x, n.y) && ex[w.cell(n.x, n.y)]) { const k = 0.55 + 0.45 * (n.amount / n.max); this.batch('cinder').put(n.x, 0, n.y, n.id * 1.7, k * 1.25, { phase: n.id % 9 }); fx.mark('glow', n.x, n.y, 1.25, lin('#ff5414'), 0.16 * k, 1); }
+
+    for (const b of w.buildings) if (on(b.x, b.y, 2) && w.canSee(me, b)) this.building(b, dt, blob, b.team === me ? friend : foe);
+    // Enemy buildings remembered from earlier scouting, drawn cold and dim.
+    for (const g of w.teams[me].seen.values()) {
+      const b = w.byId.get(g.id); if (!on(g.x, g.y, 2) || (b && w.canSee(me, b))) continue;
+      const t = (1 - me) as Team; this.batch(g.def.id, g.def.faction, this.alt(t)).put(g.x, 0, g.y, Math.PI / 2, this.s.scale(g.def.id), { tint: GREY, mix: 1.2 }); fx.mark('corners', g.x, g.y, g.def.size / 2, foe, 0.6, 0.8, 0.05);
     }
-    const lerp = (u: Unit): [number, number] => [u.px + (u.x - u.px) * alpha, u.py + (u.y - u.py) * alpha];
-    const seen = w.units.filter(u => w.canSee(view.me, u));
-    this.drawOrders(lerp);
-    for (const air of [false, true]) for (const u of seen) if (isAir(u) === air) { const [x, y] = lerp(u); if (on(x, y, 1.5)) this.drawUnit(u, x, y); }
+    const bars: [number, number, number, number, number, boolean][] = [], turnK = 1 - Math.exp(-dt * 13);
+    for (const u of w.units) {
+      if (!w.canSee(me, u)) continue;
+      const x = u.px + (u.x - u.px) * alpha, y = u.py + (u.y - u.py) * alpha; if (!on(x, y)) continue;
+      const mine = u.team === me, sel = view.selected.has(u.id), air = isAir(u), r = u.def.radius, s = this.recall(u.id, x, y, Math.atan2(u.dy, u.dx), u.hp);
+      const step = Math.hypot(x - s.x, y - s.y); if (step < 2) s.dist += step; s.x = x; s.y = y; s.yaw = turn(s.yaw, Math.atan2(u.dy, u.dx), turnK); s.kick *= Math.exp(-dt * 9); s.flash *= Math.exp(-dt * 10);
+      // Units without a gun to kick back throw their whole weight at the target instead.
+      const lunge = u.def.range < 2.2 && u.def.faction !== 'compact' ? s.kick * 0.22 : 0, hum = u.def.faction === 'choir' || u.def.id === 'skiff' ? 0.05 + 0.035 * Math.sin(now * 2.2 + u.id) : 0;
+      const h = air ? FLY + 0.07 * Math.sin(now * 2.1 + u.id) : hum, dx = Math.cos(s.yaw), dy = Math.sin(s.yaw);
+      this.batch(u.def.id, u.def.faction, this.alt(u.team)).put(x + dx * lunge, h, y + dy * lunge, s.yaw, this.s.scale(u.def.id), { phase: (u.id * 1.7) % 40, dist: s.dist, recoil: s.kick, tint: s.flash > 0.03 ? WHITE : undefined, mix: s.flash * 0.75 });
+      fx.mark('shade', x + (air ? 0.35 : 0), y + (air ? 0.3 : 0), r * (air ? 1.3 : 1.55), BLACK, 1, air ? 0.5 : blob, 0, 0, r * (air ? 1.1 : 1.35));
+      fx.mark('ring', x, y, r * 1.28, sel ? WHITE : mine ? friend : foe, sel ? 0.95 : 0.6, 1, sel ? 0.055 : 0.045);
+      if (u.def.faction === 'compact' && u.def.role !== 'worker' && u.still >= 1.5 * TICK) fx.mark('arc', x, y, r * 1.62, lin(GOLD), 1.2, 0.9, 0.08, s.yaw);
+      if (u.carry) { const cx = x - dx * 0.24, cy = y - dy * 0.24; this.batch('cinder').put(cx, h + 0.36, cy, u.id, 0.34); fx.card(cx, h + 0.5, cy, 0.3, lin(ORE), 0.9, 0.7); }
+      if (sel || u.hp < u.def.hp) bars.push([x, y, h + 0.62 + r * 0.9, Math.max(0.7, r * 2), u.hp / u.def.hp, mine]);
+      if (u.def.role === 'worker' && u.order.t === 'gather' && u.order.phase === 'mine' && Math.random() < dt * 7) { s.kick = 1; fx.spark(x + dx * 0.45, 0.3, y + dy * 0.45, '#ff7a30'); }
+      if (u.hp < u.def.hp * 0.4 && u.def.faction === 'compact' && Math.random() < dt * 4) fx.smoke(x, h + 0.5, y);
+    }
     for (const p of w.shells) {
-      const k = 1 - (p.t - alpha) / p.total, x = p.x0 + (p.x1 - p.x0) * k, y = p.y0 + (p.y1 - p.y0) * k - Math.sin(k * Math.PI) * 1.3;
-      if (!this.visible(x, y) && p.team !== view.me) continue;
-      c.fillStyle = rgba(this.color(p.team), 0.4); c.beginPath(); c.arc(x, y, 0.26, 0, 7); c.fill();
-      c.fillStyle = '#fff'; c.beginPath(); c.arc(x, y, 0.12, 0, 7); c.fill();
+      const k = Math.max(0, Math.min(1, 1 - (p.t - alpha) / p.total)), x = p.x0 + (p.x1 - p.x0) * k, y = p.y0 + (p.y1 - p.y0) * k, f = p.def.faction; if (p.team !== me && !this.visible(x, y)) continue;
+      const h = 0.9 * (1 - k) + Math.sin(k * Math.PI) * 2.6; fx.card(x, h, y, 0.34, lin(FIRE[f][1]), 2.4, 1); fx.card(x, h, y, 0.13, lin(FIRE[f][0]), 4, 1); fx.mark('shade', x, y, 0.4, BLACK, 1, 0.5); fx.mark('ring', p.x1, p.y1, p.def.splash, lin(p.team === me ? GOLD : FOE), 0.8, 0.35 * k, 0.05);
+      if (Math.random() < dt * 40) fx.spark(x, h, y, FIRE[f][1]);
     }
-    this.fx.draw(c);
-    this.drawFog(dt);
-    this.drawBars(seen, lerp);
-    if (view.ghost) this.drawGhost();
-    if (view.box) {
-      const b = view.box, [ax, ay] = cam.toWorld(b.x0, b.y0), [bx, by] = cam.toWorld(b.x1, b.y1);
-      c.fillStyle = rgba(FRIEND, 0.12); c.strokeStyle = FRIEND; c.lineWidth = 1.5 / cam.zoom;
-      c.fillRect(ax, ay, bx - ax, by - ay); c.strokeRect(ax, ay, bx - ax, by - ay);
+    if (this.frame % 60 === 0) for (const [id, s] of this.eye) if (this.frame - s.frame > 600) this.eye.delete(id);
+    if (view.ghost) this.ghost(view.ghost);
+    for (const id of view.selected) { const b = w.byId.get(id); if (b?.kind === 'building' && b.rally) fx.mark('ring', b.rally[0], b.rally[1], 0.4, friend, 1.4, 1, 0.08); }
+    fx.draw(); for (const b of this.batches.values()) b.commit();
+    this.land.show(box[1], box[3], this.s.level.shadow === 0); this.aim(); this.s.post.render(this.s.scene, this.s.cam, now); this.paper(alpha, bars);
+  }
+  private aim() {
+    const { cam, s } = this, d = cam.dist, c = s.cam; c.fov = VIEW.fov; c.near = d * 0.35; c.far = d * 3.4; c.position.set(cam.x, d * VIEW.sin, cam.y + d * VIEW.cos); c.rotation.set(-VIEW.tilt, 0, 0); c.updateProjectionMatrix(); c.updateMatrixWorld();
+    // The shadow window follows the view and snaps to whole texels, which stops edges from crawling.
+    const span = Math.min(26, Math.max(cam.vw, cam.vh) / cam.zoom * 0.62 + 2), t = (span * 2) / s.sun.shadow.mapSize.x, o = s.sun.shadow.camera, x = Math.round(cam.x / t) * t, z = Math.round((cam.y - 0.8) / t) * t;
+    s.sun.position.set(x - 20, 24, z - 16); s.sun.target.position.set(x, 0, z); if (o.right !== span) { o.left = o.bottom = -span; o.right = o.top = span; o.near = 4; o.far = 74; o.updateProjectionMatrix(); }
+  }
+  private building(b: Building, dt: number, blob: number, tint: THREE.Color) {
+    const { world: w, fx, view } = this, hs = b.def.size / 2, k = this.s.scale(b.def.id), m = this.s.model(b.def.id, b.def.faction), sel = view.selected.has(b.id), s = this.recall(b.id, b.x, b.y, 0, b.done ? b.hp : 0), yaw = b.def.role === 'turret' ? 0 : Math.PI / 2;
+    const foe = b.target ? w.byId.get(b.target) : undefined; if (foe) s.aim = turn(s.aim, Math.atan2(foe.y - b.y, foe.x - b.x), 1 - Math.exp(-dt * 9)); s.kick *= Math.exp(-dt * 8); s.flash *= Math.exp(-dt * 10);
+    this.batch(b.def.id, b.def.faction, this.alt(b.team)).put(b.x, 0, b.y, yaw, k, { phase: (b.id * 1.7) % 40, recoil: s.kick, aim: s.aim, tint: s.flash > 0.03 ? WHITE : undefined, mix: s.flash * 0.45, cut: b.done ? undefined : 0.12 + b.progress * m.top });
+    fx.mark('shade', b.x + 0.1, b.y + 0.08, hs * 1.6, BLACK, 1, blob + 0.15); fx.mark('corners', b.x, b.y, hs + 0.08, sel ? WHITE : tint, sel ? 1.4 : 0.9, 1, sel ? 0.1 : 0.06);
+    if (!b.done) { fx.mark('plot', b.x, b.y, hs, tint, 0.5, 0.5, 0.05); if (Math.random() < dt * 9) fx.spark(b.x + (Math.random() - 0.5) * hs * 1.6, 0.1 + b.progress * m.top * k, b.y + (Math.random() - 0.5) * hs * 1.6, FIRE[b.def.faction][0]); return; }
+    if (b.def.role !== 'turret') fx.mark('glow', b.x, b.y + hs * 0.9, hs * 1.7, lin(b.def.role === 'tap' ? ICHOR : FIRE[b.def.faction][1]), b.queue.length ? 0.2 + 0.08 * Math.sin(this.time * 5) : 0.11, 1);
+    // Chimneys smoke while a building works; anything badly hurt burns.
+    s.puff += dt; const hurt = b.hp < b.def.hp * 0.5;
+    if (s.puff > (hurt ? 0.16 : 0.3)) { s.puff = 0; if (hurt) fx.smoke(b.x + Math.sin(b.id + this.time) * hs * 0.5, m.top * k * 0.6, b.y, true); else if (b.def.faction === 'compact' && (b.queue.length || b.def.role === 'forge') && b.def.role !== 'tap') { const [px, pz] = b.def.role === 'forge' ? [(Math.random() < 0.5 ? -0.62 : 0.62) * k, -0.6 * k] : b.def.role === 'core' ? [0.86 * k, -1.1 * k] : [0.7 * k, -0.6 * k]; fx.smoke(b.x + px, m.top * k * (b.def.role === 'core' ? 0.6 : 0.98), b.y + pz); } }
+  }
+  private ghost(g: Ghost) {
+    const { fx, world: w } = this, x = g.cx + g.def.size / 2, y = g.cy + g.def.size / 2, c = g.ok ? GOOD : BAD;
+    if (g.def.role === 'tap') for (const o of w.wells) if (!o.building && w.teams[this.view.me].explored[w.cell(o.x, o.y)]) fx.mark('ring', o.x, o.y, 1.35 + 0.12 * Math.sin(this.time * 5), WHITE, 1.4, 1, 0.09);
+    this.batch(g.def.id, g.def.faction).put(x, 0.02, y, g.def.role === 'turret' ? 0 : Math.PI / 2, this.s.scale(g.def.id), { tint: c, mix: 0.8, alpha: 0.62 });
+    fx.mark('plot', x, y, g.def.size / 2, c, 1.1, 0.9, 0.08); if (g.def.range) fx.mark('ring', x, y, g.def.range + 1, c, 0.8, 0.7, 0.07);
+  }
+  /** Eases fog and mire toward the current state and hands them to the ground shader. */
+  private sight(dt: number) {
+    const { world: w, fogA, px } = this, { w: mw, h: mh } = w.map, ts = w.teams[this.view.me], k = Math.min(1, dt * 7), g = Math.min(1, dt * 1.6);
+    for (let i = 0; i < fogA.length; i++) { fogA[i] += ((ts.visible[i] ? 0 : ts.explored[i] ? 0.44 : 0.8) - fogA[i]) * k; for (const t of [0, 1]) this.mireA[t][i] += (w.mire[t][i] - this.mireA[t][i]) * g; }
+    const alt = this.alt((1 - this.view.me) as Team), me = this.view.me, [m0, m1] = this.mireA;
+    for (let y = -RIM, i = 0; y < mh + RIM; y++) for (let x = -RIM; x < mw + RIM; x++, i += 4) {
+      const cx = x < 0 ? 0 : x >= mw ? mw - 1 : x, cy = y < 0 ? 0 : y >= mh ? mh - 1 : y, out = Math.max(Math.abs(x - cx), Math.abs(y - cy)), q = cy * mw + cx;
+      const l = cx ? -1 : 0, r = cx < mw - 1 ? 1 : 0, u = cy ? -mw : 0, d = cy < mh - 1 ? mw : 0;
+      const f = (fogA[q] * 4 + (fogA[q + l] + fogA[q + r] + fogA[q + u] + fogA[q + d]) * 2 + fogA[q + u + l] + fogA[q + u + r] + fogA[q + d + l] + fogA[q + d + r]) / 16, far = Math.min(1, Math.max(0, out - 1) / (RIM - 4));
+      px[i] = (f + (1 - f) * far) * 255; const a = out ? 0 : m0[q] * 255, b = out ? 0 : m1[q] * 255; if (alt) { px[i + 1] = me ? b : a; px[i + 2] = me ? a : b; } else { px[i + 1] = Math.max(a, b); px[i + 2] = 0; }
     }
+    this.state.needsUpdate = true;
   }
 
-  private bakeMire() {
-    const w = this.world, c = this.mire.getContext('2d')!, px = c.createImageData(w.map.w, w.map.h);
-    this.mireV = w.mireVersion;
-    for (const t of [0, 1] as Team[]) {
-      if (w.teams[t].faction !== 'bloom') continue;
-      const n = parseInt(this.color(t).slice(1), 16);
-      w.mire[t].forEach((v, i) => { if (v) { px.data[i * 4] = (n >> 16) * 0.55; px.data[i * 4 + 1] = ((n >> 8) & 255) * 0.5; px.data[i * 4 + 2] = (n & 255) * 0.6 + 20; px.data[i * 4 + 3] = 62 + ((i * 7919) % 23); } });
-    }
-    c.putImageData(px, 0, 0);
-  }
-  private drawWell(x: number, y: number) {
-    const { c } = this, p = 0.5 + 0.5 * Math.sin(this.time * 1.8 + x);
-    c.lineWidth = 0.07;
-    for (const [r, a] of [[0.9, 0.35], [0.6, 0.6], [0.3, 0.9]]) { c.strokeStyle = rgba(ICHOR, a); c.beginPath(); c.arc(x, y, r + p * 0.07, 0, 7); c.stroke(); }
-    c.fillStyle = rgba(ICHOR, 0.22 + 0.15 * p); c.beginPath(); c.arc(x, y, 0.75, 0, 7); c.fill();
-  }
-  private drawOre(x: number, y: number, k: number, id: number) {
-    const { c } = this;
-    c.save(); c.translate(x, y); c.rotate((id * 1.7) % 6); c.scale(k, k);
-    c.fillStyle = rgba(ORE, 0.16); c.beginPath(); c.arc(0, 0, 0.62, 0, 7); c.fill();
-    c.strokeStyle = ORE; c.lineWidth = 0.06; c.fillStyle = '#3a160c';
-    for (const p of [[-0.4, 0.2, -0.15, -0.42, 0.1, 0.25], [0, 0.32, 0.25, -0.2, 0.45, 0.28]]) { c.beginPath(); c.moveTo(p[0], p[1]); c.lineTo(p[2], p[3]); c.lineTo(p[4], p[5]); c.closePath(); c.fill(); c.stroke(); }
-    c.restore();
-  }
-  private drawBuilding(b: Building) {
-    const { c, view } = this, s = sprite(b.def.id, this.alt(b.team)), hs = b.def.size / 2;
-    const tint = b.team === view.me ? FRIEND : FOE;
-    c.fillStyle = rgba(tint, 0.06); c.fillRect(b.x - hs, b.y - hs, hs * 2, hs * 2);
-    // Corner brackets mark whose building it is without relying on hull color.
-    c.strokeStyle = rgba(tint, view.selected.has(b.id) ? 1 : 0.55); c.lineWidth = view.selected.has(b.id) ? 0.1 : 0.05;
-    for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      const x = b.x + i * hs, y = b.y + j * hs;
-      c.beginPath(); c.moveTo(x - i * 0.5, y); c.lineTo(x, y); c.lineTo(x, y - j * 0.5); c.stroke();
-    }
-    const turn = b.def.role === 'turret' && b.def.faction === 'compact' && b.target ? this.world.byId.get(b.target) : undefined;
-    c.save(); c.translate(b.x, b.y);
-    if (turn) c.rotate(Math.atan2(turn.y - b.y, turn.x - b.x));
-    if (!b.done) c.globalAlpha = 0.25 + 0.5 * b.progress;
-    else if (b.def.faction !== 'compact') { const p = 1 + 0.018 * Math.sin(this.time * 2 + b.id); c.scale(p, p); }
-    c.drawImage(s.canvas, -s.span / 2, -s.span / 2, s.span, s.span);
-    c.restore();
-    if (!b.done) { c.strokeStyle = '#fff'; c.lineWidth = 0.09; c.beginPath(); c.arc(b.x, b.y, hs * 0.75, -Math.PI / 2, -Math.PI / 2 + b.progress * Math.PI * 2); c.stroke(); }
-    if (view.selected.has(b.id) && b.rally) {
-      c.setLineDash([0.25, 0.2]); c.strokeStyle = rgba(FRIEND, 0.7); c.lineWidth = 0.05;
-      c.beginPath(); c.moveTo(b.x, b.y); c.lineTo(b.rally[0], b.rally[1]); c.stroke(); c.setLineDash([]);
-      c.beginPath(); c.arc(b.rally[0], b.rally[1], 0.3, 0, 7); c.stroke();
-    }
-  }
-  private drawUnit(u: Unit, x: number, y: number) {
-    const { c, view } = this, s = sprite(u.def.id, this.alt(u.team)), mine = u.team === view.me, sel = view.selected.has(u.id);
-    const r = u.def.radius, air = isAir(u);
-    if (air) { c.fillStyle = 'rgba(0,0,0,.4)'; c.beginPath(); c.ellipse(x + 0.12, y + 0.45, r * 0.9, r * 0.6, 0, 0, 7); c.fill(); y -= 0.18 + 0.05 * Math.sin(this.time * 2.4 + u.id); }
-    c.beginPath(); c.arc(x, y, r * 1.12, 0, 7);
-    c.fillStyle = rgba(mine ? FRIEND : FOE, sel ? 0.3 : 0.1); c.fill();
-    c.strokeStyle = sel ? '#fff' : rgba(mine ? FRIEND : FOE, 0.5); c.lineWidth = sel ? 0.08 : 0.045; c.stroke();
-    if (this.world.teams[u.team].faction === 'compact' && u.def.role !== 'worker' && u.still >= 30) {
-      c.strokeStyle = rgba(this.color(u.team), 0.8); c.lineWidth = 0.07;
-      const a = Math.atan2(u.dy, u.dx); c.beginPath(); c.arc(x, y, r * 1.4, a - 0.7, a + 0.7); c.stroke();
-    }
-    c.save(); c.translate(x, y); c.rotate(Math.atan2(u.dy, u.dx));
-    c.drawImage(s.canvas, -s.span / 2, -s.span / 2, s.span, s.span);
-    c.restore();
-    if (u.carry) { c.fillStyle = ORE; c.beginPath(); c.arc(x - u.dx * 0.3, y - u.dy * 0.3, 0.12, 0, 7); c.fill(); }
-  }
-  private drawOrders(lerp: (u: Unit) => [number, number]) {
-    const { c, world: w, view } = this;
-    c.lineWidth = 0.035; c.setLineDash([0.2, 0.25]);
+  /** Bars, order lines and the selection box: crisp, flat and always on top. */
+  private paper(alpha: number, bars: [number, number, number, number, number, boolean][]) {
+    const { c, cam, world: w, view } = this, d = this.dpr; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, this.over.width, this.over.height); c.setTransform(d, 0, 0, d, 0, 0);
+    c.lineWidth = 1.3; c.setLineDash([5, 6]); c.lineDashOffset = -this.time * 14;
     for (const id of view.selected) {
-      const u = w.byId.get(id);
-      if (!u || u.kind !== 'unit') continue;
-      const o = u.order; let to: [number, number] | null = null, col = FRIEND;
-      if (o.t === 'move') { to = [o.gx, o.gy]; if (!o.run) col = '#ffd27a'; } else if (o.t === 'attack') { to = [o.lx, o.ly]; col = FOE; }
-      if (!to) continue;
-      const [x, y] = lerp(u);
-      c.strokeStyle = rgba(col, 0.4); c.beginPath(); c.moveTo(x, y); c.lineTo(to[0], to[1]); c.stroke();
+      const u = w.byId.get(id); if (!u) continue; let to: [number, number] | null = null, col = FRIEND, x = u.x, y = u.y;
+      if (u.kind === 'building') to = u.rally; else { const o = u.order; x = u.px + (u.x - u.px) * alpha; y = u.py + (u.y - u.py) * alpha; if (o.t === 'move') { to = [o.gx, o.gy]; if (!o.run) col = GOLD; } else if (o.t === 'attack') { to = [o.lx, o.ly]; col = FOE; } }
+      if (!to) continue; const [ax, ay] = cam.toScreen(x, y), [bx, by] = cam.toScreen(to[0], to[1]); c.strokeStyle = rgba(col, 0.42); c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke();
     }
     c.setLineDash([]);
-  }
-  private drawBars(seen: Unit[], lerp: (u: Unit) => [number, number]) {
-    const { c, view, world: w } = this;
-    const bar = (x: number, y: number, wd: number, k: number, mine: boolean) => {
-      c.fillStyle = 'rgba(0,0,0,.7)'; c.fillRect(x - wd / 2, y, wd, 0.14);
-      c.fillStyle = !mine ? FOE : k > 0.5 ? '#6dff9e' : k > 0.25 ? '#ffd257' : '#ff8a4d';
-      c.fillRect(x - wd / 2, y, wd * Math.max(0, Math.min(1, k)), 0.14);
-    };
-    for (const u of seen) if (u.hp < u.def.hp || view.selected.has(u.id)) { const [x, y] = lerp(u); bar(x, y - u.def.radius - (isAir(u) ? 0.55 : 0.35), Math.max(0.7, u.def.radius * 2), u.hp / u.def.hp, u.team === view.me); }
-    for (const b of w.buildings) if ((b.hp < b.def.hp * 0.995 || view.selected.has(b.id)) && w.canSee(view.me, b)) bar(b.x, b.y - b.def.size / 2 - 0.3, b.def.size * 0.8, b.hp / b.def.hp, b.team === view.me);
-    for (const b of w.buildings) if (b.team === view.me && b.queue.length) {
-      const q = b.queue[0]; c.fillStyle = 'rgba(0,0,0,.7)'; c.fillRect(b.x - b.def.size * 0.4, b.y + b.def.size / 2 + 0.1, b.def.size * 0.8, 0.12);
-      c.fillStyle = '#fff'; c.fillRect(b.x - b.def.size * 0.4, b.y + b.def.size / 2 + 0.1, b.def.size * 0.8 * (1 - q.left / q.total), 0.12);
+    const bar = (x: number, y: number, h: number, wide: number, k: number, col: string, tall = 4) => { const [sx, sy] = cam.toScreen(x, y, h), W = Math.max(18, wide * cam.zoom); if (sx < -W || sx > cam.vw + W || sy < -9 || sy > cam.vh + 9) return; c.fillStyle = 'rgba(4,5,8,.82)'; c.fillRect(sx - W / 2 - 1, sy - 1, W + 2, tall + 2); c.fillStyle = col; c.fillRect(sx - W / 2, sy, W * Math.max(0, Math.min(1, k)), tall); };
+    for (const [x, y, h, wide, k, mine] of bars) bar(x, y, h, wide, k, !mine ? FOE : k > 0.5 ? '#6dff9e' : k > 0.25 ? '#ffd257' : '#ff8a4d');
+    for (const b of w.buildings) {
+      const mine = b.team === view.me; if (!w.canSee(view.me, b)) continue; const top = this.s.model(b.def.id, b.def.faction).top * this.s.scale(b.def.id), k = b.hp / b.def.hp;
+      if (!b.done) bar(b.x, b.y, 0.2 + top * b.progress, b.def.size * 0.7, b.progress, '#ffffff', 4); else if (k < 0.995 || view.selected.has(b.id)) bar(b.x, b.y, top + 0.35, b.def.size * 0.7, k, !mine ? FOE : k > 0.5 ? '#6dff9e' : k > 0.25 ? '#ffd257' : '#ff8a4d');
+      if (mine && b.queue.length) { const q = b.queue[0]; bar(b.x, b.y + b.def.size / 2 + 0.25, 0, b.def.size * 0.7, 1 - q.left / q.total, '#ffb765', 3); }
     }
-  }
-  private drawGhost() {
-    const { c } = this, g = this.view.ghost!, s = sprite(g.def.id, false), x = g.cx + g.def.size / 2, y = g.cy + g.def.size / 2, col = g.ok ? '#6dff9e' : FOE;
-    if (g.def.role === 'tap') for (const o of this.world.wells) if (!o.building && this.world.teams[this.view.me].explored[this.world.cell(o.x, o.y)]) { c.strokeStyle = '#fff'; c.lineWidth = 0.08; c.beginPath(); c.arc(o.x, o.y, 1.3 + 0.12 * Math.sin(this.time * 5), 0, 7); c.stroke(); }
-    c.fillStyle = rgba(col, 0.25); c.fillRect(g.cx, g.cy, g.def.size, g.def.size);
-    c.strokeStyle = col; c.lineWidth = 0.08; c.strokeRect(g.cx, g.cy, g.def.size, g.def.size);
-    if (g.def.range) { c.strokeStyle = rgba(col, 0.5); c.beginPath(); c.arc(x, y, g.def.range + 1, 0, 7); c.stroke(); }
-    c.globalAlpha = 0.8; c.drawImage(s.canvas, x - s.span / 2, y - s.span / 2, s.span, s.span); c.globalAlpha = 1;
-  }
-  private drawFog(dt: number) {
-    const { world: w, fogA, fogPx } = this, ts = w.teams[this.view.me], k = Math.min(1, dt * 7);
-    for (let i = 0; i < fogA.length; i++) {
-      const want = ts.visible[i] ? 0 : ts.explored[i] ? 0.5 : 0.93;
-      fogA[i] += (want - fogA[i]) * k;
-    }
-    // Past the edge, fog follows the nearest map tile and closes in with distance.
-    const { w: mw, h: mh } = w.map, px = fogPx.data;
-    for (let y = -RIM, i = 0; y < mh + RIM; y++) for (let x = -RIM; x < mw + RIM; x++, i += 4) {
-      const cx = x < 0 ? 0 : x >= mw ? mw - 1 : x, cy = y < 0 ? 0 : y >= mh ? mh - 1 : y, out = Math.max(Math.abs(x - cx), Math.abs(y - cy)), f = fogA[cy * mw + cx];
-      px[i] = 4; px[i + 1] = 5; px[i + 2] = 10; px[i + 3] = (f + (1 - f) * Math.min(1, out / (RIM - 3))) * 255;
-    }
-
-    this.fog.getContext('2d')!.putImageData(fogPx, 0, 0);
-    this.c.drawImage(this.fog, -RIM, -RIM, w.map.w + RIM * 2, w.map.h + RIM * 2);
+    if (view.box) { const b = view.box; c.fillStyle = rgba(FRIEND, 0.12); c.strokeStyle = FRIEND; c.lineWidth = 1.5; c.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); c.strokeRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); }
   }
 
   minimap(cv: HTMLCanvasElement, pings: { x: number; y: number; t: number }[]) {
-    const { world: w, view, cam } = this, c = cv.getContext('2d')!, k = cv.width / w.map.w;
-    c.setTransform(k, 0, 0, k, 0, 0); c.imageSmoothingEnabled = false;
-    c.drawImage(this.miniBase, 0, 0);
-    const ex = w.teams[view.me].explored;
+    const { world: w, view, cam } = this, c = cv.getContext('2d')!, k = cv.width / w.map.w, ex = w.teams[view.me].explored, f = this.fogPx.data;
+    for (let i = 0; i < this.fogA.length; i++) { f[i * 4] = 5; f[i * 4 + 1] = 6; f[i * 4 + 2] = 9; f[i * 4 + 3] = this.fogA[i] * 235; } this.fog.getContext('2d')!.putImageData(this.fogPx, 0, 0);
+    c.setTransform(k, 0, 0, k, 0, 0); c.imageSmoothingEnabled = false; c.drawImage(this.miniBase, 0, 0);
     c.fillStyle = ORE; for (const n of w.nodes) if (ex[n.cy * w.map.w + n.cx]) c.fillRect(n.cx, n.cy, 1, 1);
     c.fillStyle = ICHOR; for (const o of w.wells) if (ex[w.cell(o.x, o.y)]) c.fillRect(o.x - 1, o.y - 1, 2, 2);
-    c.imageSmoothingEnabled = true; c.drawImage(this.fog, -RIM, -RIM);
+    c.imageSmoothingEnabled = true; c.drawImage(this.fog, 0, 0);
     for (const g of w.teams[view.me].seen.values()) { const s = BUILDINGS[g.def.id].size; c.fillStyle = FOE; c.fillRect(g.x - s / 2, g.y - s / 2, s, s); }
     c.fillStyle = FRIEND; for (const b of w.buildings) if (b.team === view.me) c.fillRect(b.cx, b.cy, b.def.size, b.def.size);
     for (const u of w.units) if (w.canSee(view.me, u)) { c.fillStyle = u.team === view.me ? '#c9f5ff' : '#ff8792'; c.fillRect(u.x - 0.6, u.y - 0.6, 1.3, 1.3); }
     for (const p of pings) { c.strokeStyle = FOE; c.lineWidth = 0.8; c.beginPath(); c.arc(p.x, p.y, 2 + (p.t % 1) * 5, 0, 7); c.stroke(); }
-    c.strokeStyle = '#fff'; c.lineWidth = 0.6;
-    c.strokeRect(cam.x - cam.vw / cam.zoom / 2, cam.y - cam.vh / cam.zoom / 2, cam.vw / cam.zoom, cam.vh / cam.zoom);
+    c.strokeStyle = '#fff'; c.lineWidth = 0.6; c.beginPath(); for (const [x, y] of [[0, 0], [cam.vw, 0], [cam.vw, cam.vh], [0, cam.vh]]) c.lineTo(...cam.toWorld(x, y)); c.closePath(); c.stroke();
   }
 }

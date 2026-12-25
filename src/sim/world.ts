@@ -55,8 +55,8 @@ export type Command =
   | { t: 'build'; def: string; cx: number; cy: number }
   | { t: 'rally'; building: number; x: number; y: number };
 export type GameEvent =
-  | { k: 'shot'; x0: number; y0: number; x1: number; y1: number; def: string; team: Team; air: boolean }
-  | { k: 'launch'; x: number; y: number; def: string; team: Team }
+  | { k: 'shot'; id: number; x0: number; y0: number; x1: number; y1: number; def: string; team: Team; air: boolean }
+  | { k: 'launch'; id: number; x: number; y: number; def: string; team: Team }
   | { k: 'blast'; x: number; y: number; r: number; def: string; team: Team }
   | { k: 'death'; x: number; y: number; def: string; team: Team; size: number; building: boolean }
   | { k: 'trained'; x: number; y: number; team: Team; def: string }
@@ -433,11 +433,11 @@ export class World {
       if (a.def.splash) {
         const t = Math.max(6, s(dist(a.x, a.y, e.x, e.y) / 11));
         this.shells.push({ x0: a.x, y0: a.y, x1: e.x, y1: e.y, t, total: t, team: a.team, def: a.def, dmg });
-        this.events.push({ k: 'launch', x: a.x, y: a.y, def: a.def.id, team: a.team });
+        this.events.push({ k: 'launch', id: a.id, x: a.x, y: a.y, def: a.def.id, team: a.team });
         return;
       }
     }
-    this.events.push({ k: 'shot', x0: a.x, y0: a.y, x1: e.x, y1: e.y, def: a.def.id, team: a.team, air: isAir(e) });
+    this.events.push({ k: 'shot', id: a.id, x0: a.x, y0: a.y, x1: e.x, y1: e.y, def: a.def.id, team: a.team, air: isAir(e) });
     this.damage(a, a.def.role, dmg, e);
   }
 

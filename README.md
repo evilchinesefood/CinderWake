@@ -26,6 +26,6 @@ To put it on an iPhone home screen, open the hosted page in Safari, tap Share, t
 | `src/sim/world.ts` | The match itself: orders, combat, economy, fog |
 | `src/sim/ai.ts` | The computer opponent |
 | `src/sim/map.ts` | Maps, written for one side and rotated for the other |
-| `src/render/` | Art, effects and drawing, all generated in code |
+| `src/render/` | 3D models, ground, effects, camera and drawing, all generated in code |
 | `src/ui/` | Touch input, HUD, menus, sound |
 | `docs/DESIGN.md` | Design decisions and roadmap |

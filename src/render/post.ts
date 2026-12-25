@@ -1,0 +1,45 @@
+// The scene is drawn in high range, then bright spots bleed into a cheap blur and the result is
+// toned like film. Tuned for phones: a handful of small passes with few samples.
+import * as THREE from 'three';
+
+const VERT = 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}';
+const pass = (frag: string, uniforms: Record<string, THREE.IUniform>, blending: THREE.Blending = THREE.NoBlending) => new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: `varying vec2 u;\n${frag}`, depthTest: false, depthWrite: false, blending });
+const LEVELS = 5;
+
+export class Post {
+  private gl: THREE.WebGLRenderer; private main: THREE.WebGLRenderTarget | null = null; private mips: THREE.WebGLRenderTarget[] = [];
+  private quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); private scene = new THREE.Scene(); private cam = new THREE.Camera(); private bloom = true;
+  private down = pass(`uniform sampler2D t;uniform vec2 px;uniform float first;
+vec3 s(vec2 o){vec3 c=min(texture2D(t,u+o*px).rgb,vec3(24.));if(first>.5){float l=max(c.r,max(c.g,c.b));c*=smoothstep(.75,1.5,l);c/=1.+l*.06;}return c;}
+void main(){gl_FragColor=vec4(s(vec2(0.))*.25+(s(vec2(-1.,-1.))+s(vec2(1.,-1.))+s(vec2(-1.,1.))+s(vec2(1.,1.)))*.125+(s(vec2(-2.,0.))+s(vec2(2.,0.))+s(vec2(0.,-2.))+s(vec2(0.,2.)))*.0625,1.);}`, { t: { value: null }, px: { value: new THREE.Vector2() }, first: { value: 0 } });
+  private up = pass(`uniform sampler2D t;uniform vec2 px;uniform float k;vec3 s(float x,float y){return texture2D(t,u+vec2(x,y)*px).rgb;}
+void main(){gl_FragColor=vec4((s(0.,0.)*4.+(s(-1.,0.)+s(1.,0.)+s(0.,-1.)+s(0.,1.))*2.+s(-1.,-1.)+s(1.,-1.)+s(-1.,1.)+s(1.,1.))/16.*k,1.);}`, { t: { value: null }, px: { value: new THREE.Vector2() }, k: { value: 1 } }, THREE.CustomBlending);
+  private mix = pass(`uniform sampler2D t,b;uniform float k,time;
+float h(vec2 p){return fract(sin(dot(p,vec2(12.99,78.23)))*43758.5);}
+void main(){vec3 c=texture2D(t,u).rgb;c+=texture2D(b,u).rgb*k;vec2 v=u-.5;c*=1.-dot(v,v)*.62;gl_FragColor=vec4(c,1.);
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
+gl_FragColor.rgb+=(h(gl_FragCoord.xy+fract(time)*61.)-.5)*.02;}`, { t: { value: null }, b: { value: null }, k: { value: 0 }, time: { value: 0 } });
+  constructor(gl: THREE.WebGLRenderer) {
+    this.gl = gl; this.quad.frustumCulled = false; this.scene.add(this.quad);
+    Object.assign(this.up, { blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation });
+  }
+  resize(w: number, h: number, samples: number, bloom: boolean) {
+    this.free(); this.bloom = bloom;
+    const half = this.gl.extensions.has('EXT_color_buffer_float') || this.gl.extensions.has('EXT_color_buffer_half_float'), type = half ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    this.main = new THREE.WebGLRenderTarget(w, h, { samples, type });
+    if (bloom) for (let i = 1; i <= LEVELS; i++) this.mips.push(new THREE.WebGLRenderTarget(Math.max(1, w >> i), Math.max(1, h >> i), { type, depthBuffer: false }));
+  }
+  private run(m: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget | null) { this.quad.material = m; this.gl.setRenderTarget(to); this.gl.render(this.scene, this.cam); }
+  render(scene: THREE.Scene, cam: THREE.Camera, time: number) {
+    const { gl, main, mips } = this; if (!main) return;
+    gl.setRenderTarget(main); gl.clear(); gl.render(scene, cam);
+    if (this.bloom) {
+      const d = this.down.uniforms, p = this.up.uniforms; let from = main;
+      mips.forEach((m, i) => { d.t.value = from.texture; d.px.value.set(1 / from.width, 1 / from.height); d.first.value = i ? 0 : 1; this.run(this.down, m); from = m; });
+      for (let i = mips.length - 1; i > 0; i--) { p.t.value = mips[i].texture; p.px.value.set(1 / mips[i].width, 1 / mips[i].height); p.k.value = 0.85; this.run(this.up, mips[i - 1]); }
+    }
+    const u = this.mix.uniforms; u.t.value = main.texture; u.b.value = this.bloom ? mips[0].texture : main.texture; u.k.value = this.bloom ? 0.3 : 0; u.time.value = time; this.run(this.mix, null);
+  }
+  private free() { this.main?.dispose(); this.main = null; for (const m of this.mips.splice(0)) m.dispose(); }
+}

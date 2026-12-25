@@ -2,13 +2,14 @@ import { FACTIONS, FACTION_IDS, unitsOf } from '../sim/data.ts';
 import type { FactionId } from '../sim/data.ts';
 import type { Level } from '../sim/ai.ts';
 import { MAPS, buildMap } from '../sim/map.ts';
-import { icon } from '../render/sprites.ts';
+import { icon, stage } from '../render/stage.ts';
+import type { Gfx } from '../render/stage.ts';
 import { play, setSound, unlock } from './audio.ts';
 import { el, glyph, store } from './dom.ts';
 import type { MatchResult, MatchSetup } from './game.ts';
 
-export interface Choice { mine: FactionId; theirs: FactionId | 'any'; level: Level; map: string; sound: boolean }
-export const choice: Choice = { mine: 'compact', theirs: 'any', level: 'easy', map: MAPS[0].id, sound: true, ...store.get<Partial<Choice>>('choice', {}) };
+export interface Choice { mine: FactionId; theirs: FactionId | 'any'; level: Level; map: string; sound: boolean; gfx: Gfx }
+export const choice: Choice = { mine: 'compact', theirs: 'any', level: 'easy', map: MAPS[0].id, sound: true, gfx: 'auto', ...store.get<Partial<Choice>>('choice', {}) };
 if (!FACTIONS[choice.mine]) choice.mine = 'compact';
 if (!MAPS.some(m => m.id === choice.map)) choice.map = MAPS[0].id;
 setSound(choice.sound);
@@ -66,8 +67,9 @@ export function showMenu(host: HTMLElement, start: (s: MatchSetup) => void, page
   const home = () => {
     body.className = 'screen home';
     const sound = button(`Sound ${choice.sound ? 'on' : 'off'}`, () => { choice.sound = !choice.sound; setSound(choice.sound); save(); sound.textContent = `Sound ${choice.sound ? 'on' : 'off'}`; });
+    const gfx = button(`Graphics ${choice.gfx}`, () => { choice.gfx = choice.gfx === 'auto' ? 'high' : choice.gfx === 'high' ? 'light' : 'auto'; save(); gfx.textContent = `Graphics ${choice.gfx}`; });
     return [el('h1', {}, 'Cinderwake'), el('p', { class: 'lead' }, 'Three factions fight over what still burns. Build fast, scout, and break the enemy core.'),
-      el('nav', {}, button('Play', () => go(setup), 'primary'), button('How to play', () => go(help)), button('Factions', () => go(factions)), sound)];
+      el('nav', {}, button('Play', () => go(setup), 'primary'), button('How to play', () => go(help)), button('Factions', () => go(factions)), sound, gfx)];
   };
   const head = (t: string, extra?: HTMLElement) => el('header', {}, el('button', { type: 'button', class: 'round', 'aria-label': 'Back', onclick: () => { play('tap'); go(home); } }, glyph('back')), el('h2', {}, t), extra);
 
@@ -116,13 +118,15 @@ export function showMenu(host: HTMLElement, start: (s: MatchSetup) => void, page
   };
   host.append(root); go(page === 'setup' ? setup : home);
 }
+/** Throws when the browser has no 3D graphics, so call it where that can be explained. */
+export function prepareGraphics() { stage().mode = choice.gfx; }
 export function resolve(): MatchSetup {
   const theirs = choice.theirs === 'any' ? FACTION_IDS[Math.floor(Math.random() * 3)] : choice.theirs;
   return { mine: choice.mine, theirs, level: choice.level, map: MAPS.find(m => m.id === choice.map)!, seed: Math.floor(Math.random() * 1e9) };
 }
 function mapThumb(id: string) {
   const m = buildMap(MAPS.find(v => v.id === id)!), cv = el('canvas', { width: m.w * 3, height: m.h * 3 }), c = cv.getContext('2d')!;
-  c.scale(3, 3); c.fillStyle = '#10131f'; c.fillRect(0, 0, m.w, m.h); c.fillStyle = '#46508a';
+  c.scale(3, 3); c.fillStyle = '#23262c'; c.fillRect(0, 0, m.w, m.h); c.fillStyle = '#646b76';
   m.wall.forEach((v, i) => { if (v) c.fillRect(i % m.w, Math.floor(i / m.w), 1, 1); });
   c.fillStyle = '#ff7a3d'; for (const [x, y] of m.nodes) c.fillRect(x, y, 1, 1);
   c.fillStyle = '#5b8cff'; for (const [x, y] of m.wells) c.fillRect(x - 1, y - 1, 2, 2);

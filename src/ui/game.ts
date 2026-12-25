@@ -3,11 +3,11 @@ import type { Level } from '../sim/ai.ts';
 import { BUILDINGS, FACTIONS, ROLE_NAME, STRONG_VS, TICK, UNITS, UPGRADE, buildingsOf, unitsOf } from '../sim/data.ts';
 import type { BuildingDef, FactionId, UnitDef } from '../sim/data.ts';
 import type { MapDef } from '../sim/map.ts';
-import { World, dist, isAir } from '../sim/world.ts';
+import { World, dist } from '../sim/world.ts';
 import type { Building, Command, Entity, Team, Unit } from '../sim/world.ts';
-import { FOE, FRIEND, Renderer } from '../render/renderer.ts';
+import { FOE, FRIEND, GOLD, ORE, Renderer } from '../render/renderer.ts';
 import type { ViewState } from '../render/renderer.ts';
-import { icon } from '../render/sprites.ts';
+import { icon } from '../render/stage.ts';
 import { ambience, play, suspend } from './audio.ts';
 import { el, glyph, press, store } from './dom.ts';
 import { attachInput } from './input.ts';
@@ -35,19 +35,18 @@ export class Game {
     this.onExit = onExit;
     this.world = new World(s.map, [s.mine, s.theirs], s.seed);
     this.ai = new AI(this.world, 1, s.level, s.seed);
-    const canvas = el('canvas', { class: 'field' });
+    this.r = new Renderer(this.world, this.view); const canvas = this.r.canvas;
     this.mini = el('canvas', { class: 'mini', width: s.map.w * 4, height: s.map.h * 4 });
     this.mini.style.aspectRatio = `${s.map.w}/${s.map.h}`;
-    this.root = el('div', { class: 'game', style: `--fac:${FACTIONS[s.mine].color}` }, canvas, this.buildHud(s.mine));
-    host.append(this.root);
-    this.r = new Renderer(canvas, this.world, this.view);
+    this.root = el('div', { class: 'game', style: `--fac:${FACTIONS[s.mine].color}` }, canvas, this.r.over, this.buildHud(s.mine));
+    host.append(this.root); this.r.resize();
     const core = this.world.buildings.find(b => b.team === ME)!;
-    // Show the base and the ground around it: at least 13 tiles tall and 17 wide.
-    this.r.cam.zoom = Math.max(18, Math.min(38, this.r.cam.vh / 13, this.r.cam.vw / 17));
+    // Show the base and the ground around it: at least 14 tiles tall and 14 wide.
+    this.r.cam.zoom = Math.max(18, Math.min(42, this.r.cam.vh / 11.2, this.r.cam.vw / 14));
     this.insets(); this.look(core.x, core.y);
     this.detach = attachInput(canvas, {
       tap: (x, y, d) => this.tap(x, y, d),
-      pan: (dx, dy) => { const c = this.r.cam; c.stop(); c.x -= dx / c.zoom; c.y -= dy / c.zoom; c.clamp(); this.panned += Math.abs(dx) + Math.abs(dy); },
+      pan: (dx, dy) => { this.r.cam.pan(dx, dy); this.panned += Math.abs(dx) + Math.abs(dy); },
       zoom: (f, x, y) => { this.r.cam.stop(); const c = this.r.cam, [wx, wy] = c.toWorld(x, y); c.zoom *= f; c.clamp(); const [nx, ny] = c.toWorld(x, y); c.x += wx - nx; c.y += wy - ny; c.clamp(); },
       box: (x0, y0, x1, y1, done) => { this.view.box = done ? null : { x0, y0, x1, y1 }; if (done) this.boxSelect(x0, y0, x1, y1); },
       boxCancel: () => { this.view.box = null; },
@@ -67,7 +66,7 @@ export class Game {
   destroy() {
     cancelAnimationFrame(this.raf); this.detach(); this.ro.disconnect(); ambience(false);
     removeEventListener('keydown', this.keys); document.removeEventListener('visibilitychange', this.vis);
-    this.root.remove();
+    this.r.dispose(); this.root.remove();
   }
 
   // ---------------------------------------------------------------- loop
@@ -106,7 +105,7 @@ export class Game {
       if (e.k === 'upgraded') { if (e.team === ME) { play('upgrade'); this.toast('Upgrade complete'); } continue; }
       const x = e.k === 'shot' ? e.x1 : e.x, y = e.k === 'shot' ? e.y1 : e.y;
       if (e.k === 'alert') {
-        if (e.team === ME && (Math.abs(x - cam.x) > cam.vw / cam.zoom / 2 || Math.abs(y - cam.y) > cam.vh / cam.zoom / 2)) {
+        if (e.team === ME && !this.onScreen(x, y)) {
           play('alert'); this.toast('Under attack. Tap to look.', 4); this.jump = [x, y]; this.ui.toast.classList.add('alarm'); this.pings.push({ x, y, t: 0 });
         }
         continue;
@@ -160,9 +159,11 @@ export class Game {
   private army() { return this.world.units.filter(u => u.team === ME && u.def.role !== 'worker'); }
   select(ids: number[]) { this.view.selected.clear(); for (const i of ids) this.view.selected.add(i); this.updateHud(); }
 
+  private onScreen(x: number, y: number, h = 0) { const c = this.r.cam, [sx, sy] = c.toScreen(x, y, h); return sx > 0 && sy > 0 && sx < c.vw && sy < c.vh; }
+
   private tap(sx: number, sy: number, dbl: boolean) {
     if (this.ended) return;
-    const [x, y] = this.r.cam.toWorld(sx, sy), w = this.world, z = this.r.cam.zoom;
+    const cam = this.r.cam, [x, y] = cam.toWorld(sx, sy), w = this.world, z = cam.zoom;
     if (this.view.ghost) { this.moveGhost(x, y); play('tap'); return; }
     const some = this.picked().length > 0;
     // With an army selected, near misses should give an order, not grab one unit.
@@ -170,10 +171,11 @@ export class Game {
       let best: Entity | null = null, bd = Infinity;
       for (const u of w.units) {
         if ((u.team === ME) !== mine || (!mine && !w.canSee(ME, u))) continue;
-        const d = dist(x, y, u.x, u.y - (isAir(u) ? 0.18 : 0)) - u.def.radius - px / z;
+        const [ux, uy] = cam.toScreen(u.x, u.y, this.r.lift(u)), d = dist(sx, sy, ux, uy) - u.def.radius * z * 1.15 - px;
         if (d < 0 && d < bd) { bd = d; best = u; }
       }
-      if (!best) for (const b of w.buildings) if ((b.team === ME) === mine && (mine || w.canSee(ME, b)) && Math.abs(x - b.x) < b.def.size / 2 && Math.abs(y - b.y) < b.def.size / 2) best = b;
+      // Buildings stand up off the map, so a tap on a wall or roof counts too.
+      if (!best) for (const h of [0, 0.7]) { const [bx, by] = cam.toWorld(sx, sy, h); for (const b of w.buildings) if (!best && (b.team === ME) === mine && (mine || w.canSee(ME, b)) && Math.abs(bx - b.x) < b.def.size / 2 && Math.abs(by - b.y) < b.def.size / 2) best = b; }
       return best;
     };
     if (some) { const foe = find(false, 16); if (foe) { if (this.do({ t: 'attack', ids: [...this.view.selected], target: foe.id })) this.r.fx.ping(foe.x, foe.y, FOE, 1.3); return; } }
@@ -183,8 +185,7 @@ export class Game {
       const workers = this.picked().filter(u => u.def.role === 'worker').map(u => u.id);
       if (own.kind === 'building' && workers.length && (!own.done || own.hp < own.def.hp)) { this.do({ t: 'assist', ids: workers, building: own.id }); return; }
       if (dbl && own.kind === 'unit') {
-        const [x0, y0] = this.r.cam.toWorld(0, 0), [x1, y1] = this.r.cam.toWorld(this.r.cam.vw, this.r.cam.vh);
-        this.select(w.units.filter(u => u.team === ME && u.def === own.def && u.x > x0 && u.x < x1 && u.y > y0 && u.y < y1).map(u => u.id));
+        this.select(w.units.filter(u => u.team === ME && u.def === own.def && this.onScreen(u.x, u.y)).map(u => u.id));
       } else this.select([own.id]);
       play('tap'); return;
     }
@@ -194,14 +195,14 @@ export class Game {
     const us = this.picked(), b = this.pickedBuilding(), w = this.world;
     if (us.length) {
       const node = w.nodes.find(n => dist(n.x, n.y, x, y) < 0.9), workers = us.filter(u => u.def.role === 'worker');
-      if (node && workers.length === us.length) { if (this.do({ t: 'gather', ids: us.map(u => u.id), node: node.id })) this.r.fx.ping(node.x, node.y, '#ff7a3d'); return; }
-      if (this.do({ t: 'move', ids: us.map(u => u.id), x, y, run })) this.r.fx.ping(x, y, run ? FRIEND : '#ffd27a', run ? 1.3 : 0.9);
+      if (node && workers.length === us.length) { if (this.do({ t: 'gather', ids: us.map(u => u.id), node: node.id })) this.r.fx.ping(node.x, node.y, ORE); return; }
+      if (this.do({ t: 'move', ids: us.map(u => u.id), x, y, run })) this.r.fx.ping(x, y, run ? FRIEND : GOLD, run ? 1.3 : 0.9);
     } else if (b && b.done && ['core', 'hall', 'forge'].includes(b.def.role)) { if (this.do({ t: 'rally', building: b.id, x, y })) this.r.fx.ping(x, y, FRIEND); }
     else if (b) this.select([]);
   }
   private boxSelect(ax: number, ay: number, bx: number, by: number) {
-    const c = this.r.cam, [x0, y0] = c.toWorld(Math.min(ax, bx), Math.min(ay, by)), [x1, y1] = c.toWorld(Math.max(ax, bx), Math.max(ay, by));
-    const hit = this.world.units.filter(u => u.team === ME && u.x > x0 - 0.3 && u.x < x1 + 0.3 && u.y > y0 - 0.3 && u.y < y1 + 0.3);
+    const x0 = Math.min(ax, bx) - 8, x1 = Math.max(ax, bx) + 8, y0 = Math.min(ay, by) - 8, y1 = Math.max(ay, by) + 8;
+    const hit = this.world.units.filter(u => { if (u.team !== ME) return false; const [x, y] = this.r.cam.toScreen(u.x, u.y, this.r.lift(u)); return x > x0 && x < x1 && y > y0 && y < y1; });
     const fighters = hit.filter(u => u.def.role !== 'worker');
     // Fighters win over workers caught in the same box.
     if (hit.length) { this.select((fighters.length ? fighters : hit).map(u => u.id)); play('tap'); }
