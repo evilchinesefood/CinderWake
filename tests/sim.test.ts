@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AI } from '../src/sim/ai.ts';
 import { ECON, FACTION_IDS, STRONG_VS, TICK, TRAITS, UPGRADE, buildingFor, unitFor, unitsOf } from '../src/sim/data.ts';
 import type { FactionId } from '../src/sim/data.ts';
-import { MAPS, buildMap } from '../src/sim/map.ts';
+import { MAPS, PAD, buildMap } from '../src/sim/map.ts';
 import { PathGrid } from '../src/sim/path.ts';
 import { World, dist } from '../src/sim/world.ts';
 import type { Unit } from '../src/sim/world.ts';
@@ -89,25 +89,25 @@ describe('economy', () => {
 
 describe('combat', () => {
   it('walks around walls to reach a destination', () => {
-    const w = world(), u = add(w, 0, 'skiff', 22, 20);
-    w.issue(0, { t: 'move', ids: [u.id], x: 38, y: 20, run: true }); run(w, 12);
-    expect(dist(u.x, u.y, 38, 20)).toBeLessThan(0.6);
+    const w = world(), u = add(w, 0, 'skiff', PAD + 22, PAD + 20);
+    w.issue(0, { t: 'move', ids: [u.id], x: PAD + 38, y: PAD + 20, run: true }); run(w, 12);
+    expect(dist(u.x, u.y, PAD + 38, PAD + 20)).toBeLessThan(0.6);
   });
   it('advances into fights but runs past them', () => {
     for (const go of [false, true]) {
-      const w = world(), u = add(w, 0, 'riveter', 20, 26), e = add(w, 1, 'hauler', 25, 27);
-      w.issue(0, { t: 'move', ids: [u.id], x: 32, y: 26, run: go }); run(w, 4);
+      const w = world(), u = add(w, 0, 'riveter', PAD + 20, PAD + 26), e = add(w, 1, 'hauler', PAD + 25, PAD + 27);
+      w.issue(0, { t: 'move', ids: [u.id], x: PAD + 32, y: PAD + 26, run: go }); run(w, 4);
       expect(e.hp < e.def.hp).toBe(!go);
     }
   });
   it('lets only ranged units and flyers hit flyers', () => {
-    const w = world(), f = add(w, 1, 'gallows', 25, 27), a = add(w, 0, 'breaker', 24, 27), b = add(w, 0, 'riveter', 23, 27);
+    const w = world(), f = add(w, 1, 'gallows', PAD + 25, PAD + 27), a = add(w, 0, 'breaker', PAD + 24, PAD + 27), b = add(w, 0, 'riveter', PAD + 23, PAD + 27);
     run(w, 1);
     expect(w.issue(0, { t: 'attack', ids: [a.id], target: f.id })).toMatch(/cannot hit flyers/);
     expect(w.issue(0, { t: 'attack', ids: [b.id], target: f.id })).toBeNull();
   });
   it('hides enemies in the fog', () => {
-    const w = world(), e = add(w, 1, 'breaker', 50, 10), u = add(w, 0, 'breaker', 12, 28); run(w, 1);
+    const w = world(), e = add(w, 1, 'breaker', PAD + 50, PAD + 10), u = add(w, 0, 'breaker', PAD + 12, PAD + 28); run(w, 1);
     expect(w.canSee(0, e)).toBe(false);
     expect(w.issue(0, { t: 'attack', ids: [u.id], target: e.id })).toBe('No target');
   });
@@ -120,16 +120,16 @@ describe('combat', () => {
 
 describe('faction traits', () => {
   it('Compact digs in when still', () => {
-    const hurt = (wait: number) => { const w = world(), a = add(w, 0, 'breaker', 25, 27); run(w, wait); add(w, 1, 'riveter', 28, 27); run(w, 1); return a.def.hp - a.hp; };
+    const hurt = (wait: number) => { const w = world(), a = add(w, 0, 'breaker', PAD + 25, PAD + 27); run(w, wait); add(w, 1, 'riveter', PAD + 28, PAD + 27); run(w, 1); return a.def.hp - a.hp; };
     expect(hurt(3)).toBeCloseTo(hurt(0) * (1 - TRAITS.digInReduce), 3);
   });
   it('Compact haulers repair damaged buildings', () => { const w = world(), c = core(w); c.hp = 1000; run(w, 15); expect(c.hp).toBeGreaterThan(1050); });
   it('Bloom heals on its own mire only', () => {
-    const w = world('bloom', 'compact'), c = core(w), a = add(w, 0, 'husk', c.x + 5, c.y - 1), b = add(w, 0, 'husk', 30, 26); a.hp = b.hp = 20; run(w, 5);
+    const w = world('bloom', 'compact'), c = core(w), a = add(w, 0, 'husk', c.x + 5, c.y - 1), b = add(w, 0, 'husk', PAD + 30, PAD + 26); a.hp = b.hp = 20; run(w, 5);
     expect(a.hp).toBeGreaterThan(25); expect(b.hp).toBe(20);
   });
   it('Choir grows stronger together', () => {
-    const w = world('choir', 'compact'), us = [0, 1, 2].map(i => add(w, 0, 'dirge', 25 + i, 27)), solo = add(w, 0, 'dirge', 40, 27); run(w, 1);
+    const w = world('choir', 'compact'), us = [0, 1, 2].map(i => add(w, 0, 'dirge', PAD + 25 + i, PAD + 27)), solo = add(w, 0, 'dirge', PAD + 40, PAD + 27); run(w, 1);
     expect(us.map(u => u.reso)).toEqual([2, 2, 2]); expect(solo.reso).toBe(0);
   });
   it('upgrades twice, then stops', () => {

@@ -12,16 +12,36 @@ export interface ViewState {
   box: { x0: number; y0: number; x1: number; y1: number } | null;
 }
 
+/** Rocky border drawn past the playable area, in tiles. It lets any spot on the map be centered. */
+const RIM = 14;
+
 export class Camera {
-  x = 0; y = 0; zoom = 34; vw = 1; vh = 1; mapW = 1; mapH = 1;
+  x = 0; y = 0; zoom = 30; vw = 1; vh = 1; mapW = 1; mapH = 1;
+  /** Screen space covered by the interface at the top and bottom, in pixels. */
+  top = 0; bottom = 0;
+  private goal: { x: number; y: number } | null = null;
   resize(w: number, h: number) { this.vw = w; this.vh = h; this.clamp(); }
-  get minZoom() { return Math.max(14, Math.min(this.vw / this.mapW, this.vh / this.mapH)); }
+  get minZoom() { return Math.max(12, Math.min(this.vw / (this.mapW + 4), this.vh / (this.mapH + 4))); }
   clamp() {
     this.zoom = Math.max(this.minZoom, Math.min(74, this.zoom));
-    // The margin lets map edges scroll clear of the thumb controls.
-    const mx = Math.max(0, this.vw / this.zoom / 2 - 4), my = Math.max(0, this.vh / this.zoom / 2 - 4);
-    this.x = mx * 2 > this.mapW ? this.mapW / 2 : Math.max(mx, Math.min(this.mapW - mx, this.x));
-    this.y = my * 2 > this.mapH ? this.mapH / 2 : Math.max(my, Math.min(this.mapH - my, this.y));
+    const hold = (v: number, size: number, half: number) => { const m = Math.min(size / 2, Math.max(0, half - RIM + 1)); return Math.max(m, Math.min(size - m, v)); };
+    const shift = this.shift();
+    this.x = hold(this.x, this.mapW, this.vw / this.zoom / 2);
+    this.y = hold(this.y - shift, this.mapH, this.vh / this.zoom / 2) + shift;
+  }
+  /** How far the camera sits from its subject, so the subject lands in the uncovered part of the screen. */
+  private shift() { return (this.bottom - this.top) / 2 / this.zoom; }
+  /** Center a spot in the part of the screen the interface leaves clear. */
+  look(x: number, y: number, glide = false) {
+    if (glide) { this.goal = { x, y }; return; }
+    this.goal = null; this.x = x; this.y = y + this.shift(); this.clamp();
+  }
+  stop() { this.goal = null; }
+  step(dt: number) {
+    if (!this.goal) return;
+    const { x, y } = this.goal, ox = this.x, oy = this.y, k = 1 - Math.exp(-dt * 11);
+    this.x += (x - this.x) * k; this.y += (y + this.shift() - this.y) * k; this.clamp();
+    if (Math.abs(this.x - ox) + Math.abs(this.y - oy) < 0.004) this.goal = null;
   }
   toWorld(sx: number, sy: number): [number, number] { return [(sx - this.vw / 2) / this.zoom + this.x, (sy - this.vh / 2) / this.zoom + this.y]; }
   toScreen(x: number, y: number): [number, number] { return [(x - this.x) * this.zoom + this.vw / 2, (y - this.y) * this.zoom + this.vh / 2]; }
@@ -41,8 +61,8 @@ export class Renderer {
     const { w, h } = world.map;
     this.cam.mapW = w; this.cam.mapH = h;
     this.ground = this.bakeGround();
-    this.fog = document.createElement('canvas'); this.fog.width = w; this.fog.height = h;
-    this.fogPx = new ImageData(w, h); this.fogA = new Float32Array(w * h).fill(1);
+    this.fog = document.createElement('canvas'); this.fog.width = w + RIM * 2; this.fog.height = h + RIM * 2;
+    this.fogPx = new ImageData(w + RIM * 2, h + RIM * 2); this.fogA = new Float32Array(w * h).fill(1);
     this.mire = document.createElement('canvas'); this.mire.width = w; this.mire.height = h;
     this.miniBase = document.createElement('canvas'); this.miniBase.width = w; this.miniBase.height = h;
     const mc = this.miniBase.getContext('2d')!;
@@ -61,13 +81,13 @@ export class Renderer {
   color(team: Team) { return factionColor(this.world.teams[team].faction, this.alt(team)); }
 
   private bakeGround(): HTMLCanvasElement {
-    const { w, h, wall } = this.world.map, g = document.createElement('canvas');
+    const { w: mw, h: mh } = this.world.map, w = mw + RIM * 2, h = mh + RIM * 2, g = document.createElement('canvas');
     g.width = w * BG; g.height = h * BG;
     const c = g.getContext('2d')!;
-    c.fillStyle = '#0a0c15'; c.fillRect(0, 0, g.width, g.height);
+    c.fillStyle = '#0d101c'; c.fillRect(0, 0, g.width, g.height);
     // Cheap repeatable noise, so a map always looks the same.
     let s = w * 73 + h; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; i < 170; i++) {
       const x = rnd() * g.width, y = rnd() * g.height, r = (2 + rnd() * 6) * BG, k = c.createRadialGradient(x, y, 0, x, y, r);
       k.addColorStop(0, i % 3 ? 'rgba(52,60,104,.17)' : 'rgba(96,44,60,.14)'); k.addColorStop(1, 'rgba(0,0,0,0)');
       c.fillStyle = k; c.fillRect(x - r, y - r, r * 2, r * 2);
@@ -76,7 +96,7 @@ export class Renderer {
     for (let x = 0; x <= w; x += 2) { c.beginPath(); c.moveTo(x * BG, 0); c.lineTo(x * BG, g.height); c.stroke(); }
     for (let y = 0; y <= h; y += 2) { c.beginPath(); c.moveTo(0, y * BG); c.lineTo(g.width, y * BG); c.stroke(); }
     c.strokeStyle = 'rgba(255,120,70,.1)';
-    for (let i = 0; i < 26; i++) {
+    for (let i = 0; i < 44; i++) {
       let x = rnd() * g.width, y = rnd() * g.height, a = rnd() * 6;
       c.beginPath(); c.moveTo(x, y);
       for (let k = 0; k < 7; k++) { a += rnd() * 1.4 - 0.7; x += Math.cos(a) * BG * 0.8; y += Math.sin(a) * BG * 0.8; c.lineTo(x, y); }
@@ -85,11 +105,22 @@ export class Renderer {
     for (let i = 0; i < 260; i++) { c.fillStyle = `rgba(150,165,220,${rnd() * 0.2})`; c.fillRect(rnd() * g.width, rnd() * g.height, 2, 2); }
     // Walls: traced as smooth ellipses with a lit rim.
     const { walls } = this.world.map.def;
-    const shapes = walls.flatMap(([x, y, rx, ry]) => [[x, y, rx, ry], [w - x, h - y, rx, ry]]);
-    const trace = (grow: number) => { for (const [x, y, rx, ry] of shapes) { c.beginPath(); c.ellipse(x * BG, y * BG, (rx + grow) * BG, (ry + grow) * BG, 0, 0, 7); c.fill(); } };
+    const shapes = walls.flatMap(([x, y, rx, ry]) => [[x + RIM, y + RIM, rx, ry], [mw - x + RIM, mh - y + RIM, rx, ry]]);
+    const trace = (grow: number) => { for (const [x, y, rx, ry] of shapes) { c.beginPath(); c.ellipse(x * BG, y * BG, (rx + grow) * BG, (ry + grow) * BG, 0, 0, 7); c.fill(); } border(grow); };
+    // The same rock closes off the map: a rough ring just outside the playable area.
+    const edge = (t: number) => 0.35 + 0.3 * Math.sin(t * 0.9) + 0.22 * Math.sin(t * 2.3 + 1);
+    const border = (grow: number) => {
+      c.beginPath(); c.rect(0, 0, g.width, g.height);
+      const pt = (x: number, y: number) => c.lineTo(x * BG, y * BG), o = -grow;
+      c.moveTo((RIM - edge(0) + o) * BG, (RIM - edge(0) + o) * BG);
+      for (let y = 0; y <= mh; y += 0.5) pt(RIM - edge(y) - o, RIM + y);
+      for (let x = 0; x <= mw; x += 0.5) pt(RIM + x, RIM + mh + edge(x + 40) + o);
+      for (let y = mh; y >= 0; y -= 0.5) pt(RIM + mw + edge(y + 90) + o, RIM + y);
+      for (let x = mw; x >= 0; x -= 0.5) pt(RIM + x, RIM - edge(x + 7) - o);
+      c.fill('evenodd');
+    };
     c.shadowColor = '#4a63d8'; c.shadowBlur = 16; c.fillStyle = '#5b72d6'; trace(0.05); c.shadowBlur = 0;
     c.fillStyle = '#141a30'; trace(-0.06); c.fillStyle = '#0d1122'; trace(-0.6); c.fillStyle = '#080a14'; trace(-1.2);
-    void wall;
     return g;
   }
 
@@ -107,13 +138,13 @@ export class Renderer {
 
   draw(alpha: number, dt: number) {
     const { c, cam, world: w, view } = this;
-    this.time += dt; this.fx.step(dt);
+    this.time += dt; this.fx.step(dt); cam.step(dt);
     const z = cam.zoom * this.dpr;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.fillStyle = '#05060b'; c.fillRect(0, 0, this.canvas.width, this.canvas.height);
     c.setTransform(z, 0, 0, z, this.canvas.width / 2 - cam.x * z, this.canvas.height / 2 - cam.y * z);
     c.imageSmoothingEnabled = true;
-    c.drawImage(this.ground, 0, 0, w.map.w, w.map.h);
+    c.drawImage(this.ground, -RIM, -RIM, w.map.w + RIM * 2, w.map.h + RIM * 2);
     if (this.mireV !== w.mireVersion) this.bakeMire();
     if (w.teams.some(t => t.faction === 'bloom')) { c.globalAlpha = 0.9; c.drawImage(this.mire, 0, 0, w.map.w, w.map.h); c.globalAlpha = 1; }
 
@@ -256,10 +287,16 @@ export class Renderer {
     for (let i = 0; i < fogA.length; i++) {
       const want = ts.visible[i] ? 0 : ts.explored[i] ? 0.5 : 0.93;
       fogA[i] += (want - fogA[i]) * k;
-      fogPx.data[i * 4] = 4; fogPx.data[i * 4 + 1] = 5; fogPx.data[i * 4 + 2] = 10; fogPx.data[i * 4 + 3] = fogA[i] * 255;
     }
+    // Past the edge, fog follows the nearest map tile and closes in with distance.
+    const { w: mw, h: mh } = w.map, px = fogPx.data;
+    for (let y = -RIM, i = 0; y < mh + RIM; y++) for (let x = -RIM; x < mw + RIM; x++, i += 4) {
+      const cx = x < 0 ? 0 : x >= mw ? mw - 1 : x, cy = y < 0 ? 0 : y >= mh ? mh - 1 : y, out = Math.max(Math.abs(x - cx), Math.abs(y - cy)), f = fogA[cy * mw + cx];
+      px[i] = 4; px[i + 1] = 5; px[i + 2] = 10; px[i + 3] = (f + (1 - f) * Math.min(1, out / (RIM - 3))) * 255;
+    }
+
     this.fog.getContext('2d')!.putImageData(fogPx, 0, 0);
-    this.c.drawImage(this.fog, 0, 0, w.map.w, w.map.h);
+    this.c.drawImage(this.fog, -RIM, -RIM, w.map.w + RIM * 2, w.map.h + RIM * 2);
   }
 
   minimap(cv: HTMLCanvasElement, pings: { x: number; y: number; t: number }[]) {
@@ -269,7 +306,7 @@ export class Renderer {
     const ex = w.teams[view.me].explored;
     c.fillStyle = ORE; for (const n of w.nodes) if (ex[n.cy * w.map.w + n.cx]) c.fillRect(n.cx, n.cy, 1, 1);
     c.fillStyle = ICHOR; for (const o of w.wells) if (ex[w.cell(o.x, o.y)]) c.fillRect(o.x - 1, o.y - 1, 2, 2);
-    c.imageSmoothingEnabled = true; c.drawImage(this.fog, 0, 0);
+    c.imageSmoothingEnabled = true; c.drawImage(this.fog, -RIM, -RIM);
     for (const g of w.teams[view.me].seen.values()) { const s = BUILDINGS[g.def.id].size; c.fillStyle = FOE; c.fillRect(g.x - s / 2, g.y - s / 2, s, s); }
     c.fillStyle = FRIEND; for (const b of w.buildings) if (b.team === view.me) c.fillRect(b.cx, b.cy, b.def.size, b.def.size);
     for (const u of w.units) if (w.canSee(view.me, u)) { c.fillStyle = u.team === view.me ? '#c9f5ff' : '#ff8792'; c.fillRect(u.x - 0.6, u.y - 0.6, 1.3, 1.3); }

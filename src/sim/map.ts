@@ -13,7 +13,7 @@ export interface MapData {
 }
 
 // Start is the core's center. Wells are the corner shared by the four cells a tap covers.
-export const MAPS: MapDef[] = [
+const LAYOUTS: MapDef[] = [
   {
     id: 'throat', name: 'The Throat', blurb: 'Two wide lanes around a dead crater. Good first map.',
     w: 60, h: 40, start: [9.5, 30.5],
@@ -36,6 +36,14 @@ export const MAPS: MapDef[] = [
     wells: [[14, 15], [8, 37], [31, 21]],
   },
 ];
+
+/** Open ground added around every layout, so bases are never pressed into a corner. */
+export const PAD = 4;
+export const MAPS: MapDef[] = LAYOUTS.map(m => ({
+  ...m, w: m.w + PAD * 2, h: m.h + PAD * 2, start: [m.start[0] + PAD, m.start[1] + PAD],
+  walls: m.walls.map(([x, y, rx, ry]) => [x + PAD, y + PAD, rx, ry]),
+  nodes: m.nodes.map(([x, y]) => [x + PAD, y + PAD]), wells: m.wells.map(([x, y]) => [x + PAD, y + PAD]),
+}));
 
 export function buildMap(def: MapDef): MapData {
   const { w, h } = def;

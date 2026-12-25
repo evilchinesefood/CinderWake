@@ -27,7 +27,7 @@ const SVG: Record<string, string> = {
   pause: '<path d="M8 5v14M16 5v14"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', check: '<path d="M4 12l6 6L20 6"/>',
   train: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-5 4-7 8-7s8 2 8 7"/>',
   build: '<path d="M4 20h16M6 20V10l6-5 6 5v10M10 20v-5h4v5"/>',
-  up: '<path d="M5 13l7-7 7 7M5 20l7-7 7 7"/>', back: '<path d="M14 5l-7 7 7 7"/>',
+  up: '<path d="M5 13l7-7 7 7M5 20l7-7 7 7"/>', home: '<path d="M12 4v3M12 17v3M4 12h3M17 12h3"/><rect x="8" y="8" width="8" height="8" rx="1.5"/>', back: '<path d="M14 5l-7 7 7 7"/>',
 };
 export function glyph(name: string): SVGSVGElement {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
