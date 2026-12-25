@@ -1,0 +1,55 @@
+# Design
+
+## Decisions
+
+| Question | Choice |
+| --- | --- |
+| Platform | Phone browser first. The same code can be wrapped for the App Store later. |
+| Opponent | AI skirmish. Three difficulty levels, no resource cheating, same fog as the player. |
+| Match | 5 to 10 minutes, streamlined economy, five building types |
+| Look | Landscape, 2D neon vector, dark tone |
+| Controls | Tap plus squad buttons |
+| Roster | Five fighters and a worker per faction |
+| Vision | Fog of war. Enemy buildings you have seen stay marked. |
+
+The world, names, units, art, maps and sound are original to this game.
+
+## Factions
+
+- **The Compact.** Human salvage crews. *Dig In*: units standing still take 25% less damage, and Haulers repair.
+- **The Bloom.** A walking reef. *Mire*: buildings spread ground that heals Bloom units and speeds them up. Most units come in batches.
+- **The Choir.** Beings made of sound. *Resonance*: nearby allies strengthen each other. Few and costly.
+
+## Counters
+
+A unit deals 50% more damage to the roles it is strong against.
+
+| Role | Strong against | Notes |
+| --- | --- | --- |
+| Frontline | Raider | Toughest for its cost |
+| Ranged | Frontline, Flyer | Can hit flyers |
+| Raider | Ranged, Siege, Worker | Fastest |
+| Siege | Frontline | Double damage to buildings, splash, cannot hit flyers or anything close |
+| Flyer | Siege, Frontline | Ignores terrain, can hit flyers |
+
+## Economy
+
+Cinder is gathered by workers automatically. Ichor comes from a tap building on a well and needs no workers. Cores, halls and forges raise the army cap, so there is no separate supply building. Losing your last core loses the match.
+
+## Technical choices
+
+- **No game engine.** Canvas 2D with pre-drawn glow sprites keeps the download small and starts instantly.
+- **The simulation is separate and repeatable.** Fixed 20 steps a second, seeded randomness, and every action is a plain command. That allows headless tests, AI against AI balance runs, and online play later by exchanging commands.
+- **Flow-field pathing.** One path calculation serves every unit going to the same place.
+
+## Balance method
+
+`npm run balance` plays every pairing on every map from both sides. Targets: each faction wins 45 to 55% overall, no single pairing beyond 60%, no side of a map favored, no unfinished matches, and each difficulty beating the one below. This measures AI play only. Human play will need its own adjustments.
+
+## Roadmap
+
+1. Playtest on real phones, then adjust controls and Easy difficulty
+2. Unit abilities, one per faction to start
+3. More maps, and a short campaign
+4. App Store build through Capacitor (needs a Mac with Xcode and an Apple developer account)
+5. Online 1v1

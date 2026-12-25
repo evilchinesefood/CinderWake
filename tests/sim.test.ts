@@ -1,0 +1,150 @@
+import { describe, expect, it } from 'vitest';
+import { AI } from '../src/sim/ai.ts';
+import { ECON, FACTION_IDS, STRONG_VS, TICK, TRAITS, UPGRADE, buildingFor, unitFor, unitsOf } from '../src/sim/data.ts';
+import type { FactionId } from '../src/sim/data.ts';
+import { MAPS, buildMap } from '../src/sim/map.ts';
+import { PathGrid } from '../src/sim/path.ts';
+import { World, dist } from '../src/sim/world.ts';
+import type { Unit } from '../src/sim/world.ts';
+
+const world = (a: FactionId = 'compact', b: FactionId = 'compact', seed = 1) => new World(MAPS[0], [a, b], seed);
+const run = (w: World, sec: number) => { for (let i = 0; i < sec * TICK; i++) w.step(); };
+const own = (w: World, team = 0) => w.units.filter(u => u.team === team);
+const core = (w: World, team = 0) => w.buildings.find(b => b.team === team && b.def.role === 'core')!;
+/** Drops a finished unit straight onto the field. */
+function add(w: World, team: 0 | 1, id: string, x: number, y: number): Unit {
+  const f = w.teams[team].faction, d = unitsOf(f).find(v => v.id === id)!;
+  const u: Unit = { kind: 'unit', id: 90000 + w.units.length, team, def: d, x, y, px: x, py: y, dx: 1, dy: 0, hp: d.hp, order: { t: 'hold' }, target: 0, cd: 0, lastHit: -999, still: 0, reso: 0, carry: 0, ax: x, ay: y, stuck: 0, pushed: false, idle: 0, dead: false };
+  w.units.push(u); w.byId.set(u.id, u);
+  return u;
+}
+
+describe('data', () => {
+  it('gives every faction the same six roles, each fighter strong and weak to something', () => {
+    for (const f of FACTION_IDS) expect(unitsOf(f).map(u => u.role).sort()).toEqual(['flyer', 'front', 'raider', 'ranged', 'siege', 'worker']);
+    for (const r of ['front', 'ranged', 'raider', 'siege', 'flyer'] as const) {
+      expect(STRONG_VS[r].length).toBeGreaterThan(0);
+      expect(Object.values(STRONG_VS).some(v => v.includes(r))).toBe(true);
+    }
+  });
+});
+
+describe.each(MAPS)('map $id', def => {
+  const m = buildMap(def);
+  it('is the same for both players', () => {
+    const n = m.w * m.h;
+    for (let i = 0; i < n; i++) expect(m.wall[i]).toBe(m.wall[n - 1 - i]);
+    expect(m.starts).toHaveLength(2);
+    expect(m.nodes.length % 2).toBe(0);
+  });
+  it('keeps every base, field and well reachable and off the walls', () => {
+    const w = new World(def, ['compact', 'compact'], 1), f = new PathGrid(m.w, m.h, w.grid.blocked).field(Math.floor(m.starts[0][0]) - 1, Math.floor(m.starts[0][1]) - 1, 3);
+    const open = (x: number, y: number) => { for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) { const cx = Math.floor(x) + i, cy = Math.floor(y) + j; if (cx >= 0 && cy >= 0 && cx < m.w && cy < m.h && f[cy * m.w + cx] < 0x3fffffff) return true; } return false; };
+    for (const [x, y] of [...m.starts, ...m.nodes, ...m.wells]) expect(open(x, y)).toBe(true);
+    for (const [x, y] of m.nodes) expect(m.wall[y * m.w + x]).toBe(0);
+    for (const [x, y] of m.wells) for (const [i, j] of [[0, 0], [-1, 0], [0, -1], [-1, -1]]) expect(m.wall[(y + j) * m.w + x + i]).toBe(0);
+  });
+});
+
+describe('economy', () => {
+  it('has workers gather without orders', () => { const w = world(); run(w, 30); expect(w.teams[0].cinder).toBeGreaterThan(ECON.startCinder + 60); });
+  it('charges for units, trains them and enforces the cap', () => {
+    const w = world(), before = w.teams[0].cinder;
+    expect(w.issue(0, { t: 'train', unit: 'hauler' })).toBeNull();
+    expect(w.teams[0].cinder).toBe(before - 50);
+    run(w, 10); expect(own(w)).toHaveLength(ECON.startWorkers + 1);
+    w.teams[0].cinder = 9999; let n = 0; while (!w.issue(0, { t: 'train', unit: 'hauler' })) n++;
+    expect(n).toBe(5);
+  });
+  it('refuses what cannot be paid for or is not unlocked', () => {
+    const w = world(); w.teams[0].cinder = 10;
+    expect(w.issue(0, { t: 'train', unit: 'hauler' })).toBe('Not enough cinder');
+    expect(w.issue(0, { t: 'train', unit: 'breaker' })).toMatch(/Needs/);
+    expect(w.issue(0, { t: 'train', unit: 'husk' })).toBe('Unavailable');
+    expect(w.teams[0].cinder).toBe(10);
+  });
+  it('builds, unlocks and refunds', () => {
+    const w = world(), d = buildingFor('compact', 'hall'), c = core(w); w.teams[0].cinder = 500;
+    expect(w.issue(0, { t: 'build', def: d.id, cx: c.cx + 5, cy: c.cy - 5 })).toBeNull();
+    run(w, 30); expect(w.has(0, 'hall')).toBe(true);
+    const cash = w.teams[0].cinder;
+    expect(w.issue(0, { t: 'train', unit: 'breaker' })).toBeNull();
+    const hall = w.buildings.find(b => b.def === d)!;
+    expect(w.issue(0, { t: 'cancel', building: hall.id })).toBeNull();
+    expect(w.teams[0].cinder).toBe(cash);
+  });
+  it('only allows a tap on a well', () => {
+    const w = world(), d = buildingFor('compact', 'tap'), o = w.wells[0]; w.teams[0].cinder = 500;
+    expect(w.issue(0, { t: 'build', def: d.id, cx: o.x + 3, cy: o.y - 6 })).toBe('Place it on an ichor well');
+    expect(w.issue(0, { t: 'build', def: d.id, cx: o.x - 1, cy: o.y - 1 })).toBeNull();
+    run(w, 30); expect(w.teams[0].ichor).toBeGreaterThan(3);
+  });
+  it('sends another worker if the builder dies', () => {
+    const w = world(), c = core(w); w.teams[0].cinder = 500;
+    w.issue(0, { t: 'build', def: 'muster', cx: c.cx + 5, cy: c.cy - 5 });
+    const b = w.buildings[w.buildings.length - 1], u = w.byId.get(b.builder)!; u.hp = 0; u.dead = true; w.byId.delete(u.id);
+    run(w, 40); expect(b.done).toBe(true);
+  });
+});
+
+describe('combat', () => {
+  it('walks around walls to reach a destination', () => {
+    const w = world(), u = add(w, 0, 'skiff', 22, 20);
+    w.issue(0, { t: 'move', ids: [u.id], x: 38, y: 20, run: true }); run(w, 12);
+    expect(dist(u.x, u.y, 38, 20)).toBeLessThan(0.6);
+  });
+  it('advances into fights but runs past them', () => {
+    for (const go of [false, true]) {
+      const w = world(), u = add(w, 0, 'riveter', 20, 26), e = add(w, 1, 'hauler', 25, 27);
+      w.issue(0, { t: 'move', ids: [u.id], x: 32, y: 26, run: go }); run(w, 4);
+      expect(e.hp < e.def.hp).toBe(!go);
+    }
+  });
+  it('lets only ranged units and flyers hit flyers', () => {
+    const w = world(), f = add(w, 1, 'gallows', 25, 27), a = add(w, 0, 'breaker', 24, 27), b = add(w, 0, 'riveter', 23, 27);
+    run(w, 1);
+    expect(w.issue(0, { t: 'attack', ids: [a.id], target: f.id })).toMatch(/cannot hit flyers/);
+    expect(w.issue(0, { t: 'attack', ids: [b.id], target: f.id })).toBeNull();
+  });
+  it('hides enemies in the fog', () => {
+    const w = world(), e = add(w, 1, 'breaker', 50, 10), u = add(w, 0, 'breaker', 12, 28); run(w, 1);
+    expect(w.canSee(0, e)).toBe(false);
+    expect(w.issue(0, { t: 'attack', ids: [u.id], target: e.id })).toBe('No target');
+  });
+  it('ends when the last core falls', () => {
+    const w = world(), c = core(w, 1), s = add(w, 0, 'pilehammer', c.x - 6, c.y + 2); c.hp = 20;
+    s.order = { t: 'idle' }; run(w, 12);
+    expect(w.winner).toBe(0); expect(w.issue(0, { t: 'train', unit: 'hauler' })).toBe('Match is over');
+  });
+});
+
+describe('faction traits', () => {
+  it('Compact digs in when still', () => {
+    const hurt = (wait: number) => { const w = world(), a = add(w, 0, 'breaker', 25, 27); run(w, wait); add(w, 1, 'riveter', 28, 27); run(w, 1); return a.def.hp - a.hp; };
+    expect(hurt(3)).toBeCloseTo(hurt(0) * (1 - TRAITS.digInReduce), 3);
+  });
+  it('Compact haulers repair damaged buildings', () => { const w = world(), c = core(w); c.hp = 1000; run(w, 15); expect(c.hp).toBeGreaterThan(1050); });
+  it('Bloom heals on its own mire only', () => {
+    const w = world('bloom', 'compact'), c = core(w), a = add(w, 0, 'husk', c.x + 5, c.y - 1), b = add(w, 0, 'husk', 30, 26); a.hp = b.hp = 20; run(w, 5);
+    expect(a.hp).toBeGreaterThan(25); expect(b.hp).toBe(20);
+  });
+  it('Choir grows stronger together', () => {
+    const w = world('choir', 'compact'), us = [0, 1, 2].map(i => add(w, 0, 'dirge', 25 + i, 27)), solo = add(w, 0, 'dirge', 40, 27); run(w, 1);
+    expect(us.map(u => u.reso)).toEqual([2, 2, 2]); expect(solo.reso).toBe(0);
+  });
+  it('upgrades twice, then stops', () => {
+    const w = world(), c = core(w); Object.assign(w.teams[0], { cinder: 9999, ichor: 9999 });
+    w.issue(0, { t: 'build', def: 'muster', cx: c.cx + 5, cy: c.cy - 5 }); run(w, 30);
+    w.issue(0, { t: 'build', def: 'heavyworks', cx: c.cx + 9, cy: c.cy - 1 }); run(w, 40);
+    for (const l of UPGRADE.levels) { expect(w.issue(0, { t: 'train', unit: UPGRADE.id })).toBeNull(); expect(w.issue(0, { t: 'train', unit: UPGRADE.id })).toBe('In progress'); run(w, l.time + 1); }
+    expect(w.teams[0].upgrade).toBe(2); expect(w.trainBlock(0, UPGRADE.id)).toBe('Fully upgraded');
+  });
+});
+
+describe('determinism', () => {
+  it('replays a match exactly from the same seed', () => {
+    const play = (seed: number) => { const w = world('bloom', 'choir', seed), a = [new AI(w, 0, 'hard', seed), new AI(w, 1, 'normal', seed + 1)]; for (let i = 0; i < 200 * TICK; i++) { a.forEach(v => v.step()); w.step(); } return w.checksum(); };
+    expect(play(7)).toBe(play(7)); expect(play(7)).not.toBe(play(8));
+  });
+  it('starts each faction with its own worker', () => { for (const f of FACTION_IDS) expect(own(world(f, 'compact')).every(u => u.def === unitFor(f, 'worker'))).toBe(true); });
+});
