@@ -171,12 +171,18 @@ export class World {
     if (!this.producer(team, from, building)) return 'Queue is full';
     return null;
   }
+  /** Spreads orders out: the shortest queue wins, and ties go to the building closest to a rally point. */
   private producer(team: Team, role: string, prefer?: number): Building | null {
-    let best: Building | null = null, bl = 5;
-    for (const b of this.buildings) {
-      if (b.team !== team || !b.done || b.def.role !== role) continue;
-      if (b.id === prefer && b.queue.length < 5) return b;
-      if (b.queue.length < bl) { bl = b.queue.length; best = b; }
+    const all = this.buildings.filter(b => b.team === team && b.done && b.def.role === role), set = all.flatMap(b => b.rally ? [b.rally] : []);
+    // A building without its own rally point is measured against the others', or the middle of the map if none are set.
+    const goals: [number, number][] = set.length ? set : [[this.map.w / 2, this.map.h / 2]];
+    const away = (b: Building) => Math.min(...(b.rally ? [b.rally] : goals).map(([x, y]) => dist(b.x, b.y, x, y)));
+    let best: Building | null = null, near = 0;
+    for (const b of all) {
+      if (b.queue.length >= 5) continue;
+      if (b.id === prefer) return b;
+      const d = away(b);
+      if (!best || b.queue.length < best.queue.length || (b.queue.length === best.queue.length && d < near)) { best = b; near = d; }
     }
     return best;
   }

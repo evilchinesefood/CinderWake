@@ -64,6 +64,7 @@ h1,h2,h3,p,dl,dd,ul{margin:0;padding:0}
 .home{display:flex;flex-direction:column;justify-content:center;gap:12px}
 h1{font-size:clamp(52px,17vh,104px);line-height:.92;font-weight:700;letter-spacing:-.015em}
 .lead{max-width:21em;font-size:18px;line-height:1.35}
+.fullhelp{flex-basis:100%;max-width:34em;font-size:16px;line-height:1.35;color:#c9cdd4}
 .home nav{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}.home nav button{height:50px;padding:0 20px;font-size:19px}.home nav .primary{padding:0 42px}
 .screen header{display:flex;align-items:center;gap:12px}.screen h2{font-size:30px;line-height:1}
 .setup{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);grid-template-rows:auto 1fr;gap:10px 16px;background:rgba(8,10,13,.6)}

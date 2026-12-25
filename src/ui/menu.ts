@@ -6,6 +6,7 @@ import { icon, stage } from '../render/stage.ts';
 import type { Gfx } from '../render/stage.ts';
 import { play, setSound, unlock } from './audio.ts';
 import { el, glyph, store } from './dom.ts';
+import { fullScreen } from './screen.ts';
 import type { MatchResult, MatchSetup } from './game.ts';
 
 export interface Choice { mine: FactionId; theirs: FactionId | 'any'; level: Level; map: string; sound: boolean; gfx: Gfx }
@@ -69,7 +70,7 @@ export function showMenu(host: HTMLElement, start: (s: MatchSetup) => void, page
     const sound = button(`Sound ${choice.sound ? 'on' : 'off'}`, () => { choice.sound = !choice.sound; setSound(choice.sound); save(); sound.textContent = `Sound ${choice.sound ? 'on' : 'off'}`; });
     const gfx = button(`Graphics ${choice.gfx}`, () => { choice.gfx = choice.gfx === 'auto' ? 'high' : choice.gfx === 'high' ? 'light' : 'auto'; save(); gfx.textContent = `Graphics ${choice.gfx}`; });
     return [el('h1', {}, 'Cinderwake'), el('p', { class: 'lead' }, 'Three factions fight over what still burns. Build fast, scout, and break the enemy core.'),
-      el('nav', {}, button('Play', () => go(setup), 'primary'), button('How to play', () => go(help)), button('Factions', () => go(factions)), sound, gfx)];
+      el('nav', {}, button('Play', () => go(setup), 'primary'), button('How to play', () => go(help)), button('Factions', () => go(factions)), sound, gfx, ...fullScreen())];
   };
   const head = (t: string, extra?: HTMLElement) => el('header', {}, el('button', { type: 'button', class: 'round', 'aria-label': 'Back', onclick: () => { play('tap'); go(home); } }, glyph('back')), el('h2', {}, t), extra);
 
@@ -104,6 +105,7 @@ export function showMenu(host: HTMLElement, start: (s: MatchSetup) => void, page
       ['Run', 'Double-tap the ground. Units keep moving and do not stop to fight.'],
       ['Focus', 'Tap an enemy to attack it first.'],
       ['Squads', 'With units selected, tap an empty 1, 2 or 3 to save them. Hold a number to replace that squad.'],
+      ['Train', 'Orders go to the building with the shortest queue. If they are level, the one closest to a rally point goes first. Tap a building, then the ground, to set its rally point.'],
       ['Counters', 'Frontline beats raiders. Raiders beat ranged and siege. Ranged beats frontline and flyers. Siege beats frontline and buildings. Flyers beat siege and frontline.'],
       ['Economy', 'Workers gather cinder on their own. Ichor comes from wells. Build a second core at another field to grow faster.'],
       ['Win', 'Destroy every enemy core before you lose yours.'],

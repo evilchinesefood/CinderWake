@@ -18,7 +18,16 @@ async function phone(name, device, faction, part) {
   const touch = (type, ...pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
   const g = f => page.evaluate(f);
   await page.goto('http://localhost:4179/?debug'); await page.waitForTimeout(500);
-  if (part === 1) await shot('home');
+  if (part === 1) {
+    await shot('home');
+    const full = () => g(() => !!document.fullscreenElement);
+    await page.getByRole('button', { name: 'Full screen', exact: true }).tap(); await page.waitForTimeout(300); const went = await full();
+    await page.getByRole('button', { name: 'Exit full screen' }).tap(); await page.waitForTimeout(300);
+    check('full screen turns on and off', went && !(await full()));
+    // iPhone Safari has no full screen for web pages, so the button has to explain what to do instead.
+    await g(() => { Object.defineProperty(document, 'fullscreenEnabled', { get: () => false, configurable: true }); }); await page.getByRole('button', { name: 'Full screen', exact: true }).tap();
+    check('iPhone gets home screen steps', /Add to Home Screen/.test(await page.locator('.fullhelp').innerText())); await shot('fullhelp'); await g(() => { delete document.fullscreenEnabled; });
+  }
   await page.getByRole('button', { name: 'Play', exact: true }).tap();
   await page.getByRole('radio', { name: faction }).first().tap(); await page.waitForTimeout(150);
   await shot('setup');
@@ -61,7 +70,17 @@ async function phone(name, device, faction, part) {
   await page.getByRole('button', { name: 'Build here' }).tap(); await page.waitForTimeout(200);
   check('confirm places the building', (await g(() => game.world.buildings.filter(b => b.team === 0).length)) === 2);
 
+  if (part === 1) {
+    // Even with one building selected, orders are shared between every building that can fill them.
+    const pair = await g(() => { const w = game.world, a = w.buildings[0]; w.teams[0].cinder = 900; a.queue.length = 0; const b = w.placeBuilding(0, a.def, a.cx + 6, a.cy - 5); b.done = true; b.progress = 1; b.hp = b.def.hp; game.select([a.id]); return [a.id, b.id]; });
+    await page.getByRole('button', { name: 'Train', exact: true }).tap(); for (let i = 0; i < 2; i++) await page.locator('.card').first().tap();
+    const lens = await page.evaluate(ids => ids.map(i => game.world.byId.get(i).queue.length), pair); check('two orders go to two buildings', lens.join() === '1,1', `(${lens})`);
+    await page.getByRole('button', { name: 'Pause' }).tap(); await shot('pause'); await page.getByRole('button', { name: 'Resume' }).tap();
+  }
   if (part === 1) { check(`${name}: no errors`, !errors.length, errors.join(' | ')); await ctx.close(); return; }
+
+  // Drawing every third frame leaves the fight checks quicker without skipping any. The first half draws them all.
+  await g(() => { const r = game.r, d = r.draw.bind(r); let n = 0, owed = 0; window.everyFrame = false; r.draw = (a, dt) => { owed += dt; if (!window.everyFrame && n++ % 3) return; d(a, owed); owed = 0; }; });
 
   // Skip ahead with a real army so the fight controls can be exercised.
   await g(() => { const t = game.world.teams[0]; t.cinder = 6000; t.ichor = 3000; for (let i = 0; i < 20 * 30; i++) game.tick(); });
@@ -100,7 +119,7 @@ async function phone(name, device, faction, part) {
   await page.getByRole('button', { name: 'Army' }).tap(); await page.getByRole('button', { name: 'Attack' }).tap();
   await g(() => { for (let i = 0; i < 20 * 60 && game.world.teams[1].stats.lost + game.world.teams[0].stats.lost < 3; i++) game.tick(); const u = game.world.units.find(v => v.team === 0 && v.target) ?? game.world.units.find(v => v.team === 0 && v.def.role !== 'worker'); if (u) game.look(u.x, u.y); });
   await page.waitForTimeout(700); await shot('battle', true);
-  const fps = await g(() => new Promise(ok => { let n = 0; const t = performance.now(); const f = () => { if (++n < 90) requestAnimationFrame(f); else ok((n * 1000) / (performance.now() - t)); }; requestAnimationFrame(f); }));
+  const fps = await g(() => (window.everyFrame = true) && new Promise(ok => { let n = 0; const t = performance.now(); const f = () => { if (++n < 90) requestAnimationFrame(f); else ok((n * 1000) / (performance.now() - t)); }; requestAnimationFrame(f); }));
   console.log(`     about ${Math.round(fps)} frames per second here (software rendering)`);
   await g(() => { const w = game.world; for (const v of w.buildings.filter(b => b.team === 1 && b.def.role === 'core')) w.damage(null, 'siege', 1e5, v); });
   await page.waitForSelector('.end', { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(150);

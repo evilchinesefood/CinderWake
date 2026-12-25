@@ -73,6 +73,19 @@ describe('economy', () => {
     expect(w.issue(0, { t: 'cancel', building: hall.id })).toBeNull();
     expect(w.teams[0].cinder).toBe(cash);
   });
+  it('spreads training across buildings, nearest the rally point first', () => {
+    const w = world(), d = buildingFor('compact', 'hall'), c = core(w); w.teams[0].cinder = 5000;
+    for (const [x, y] of [[5, -5], [5, 2]]) expect(w.issue(0, { t: 'build', def: d.id, cx: c.cx + x, cy: c.cy + y })).toBeNull();
+    run(w, 45); const [a, b] = w.buildings.filter(v => v.def === d && v.done); expect(b).toBeDefined();
+    const train = () => expect(w.issue(0, { t: 'train', unit: 'breaker' })).toBeNull();
+    w.teams[0].cinder = 5000; w.issue(0, { t: 'rally', building: b.id, x: b.x + 2, y: b.y + 2 });
+    train(); expect([a.queue.length, b.queue.length]).toEqual([0, 1]);
+    train(); expect([a.queue.length, b.queue.length]).toEqual([1, 1]);
+    train(); train(); expect([a.queue.length, b.queue.length]).toEqual([2, 2]);
+    // Moving the rally point next to the other building flips which one goes first.
+    for (const v of [a, a, b, b]) w.issue(0, { t: 'cancel', building: v.id });
+    w.issue(0, { t: 'rally', building: b.id, x: a.x + 1, y: a.y + 2 }); train(); expect([a.queue.length, b.queue.length]).toEqual([1, 0]);
+  });
   it('only allows a tap on a well', () => {
     const w = world(), d = buildingFor('compact', 'tap'), o = w.wells[0]; w.teams[0].cinder = 500;
     expect(w.issue(0, { t: 'build', def: d.id, cx: o.x + 3, cy: o.y - 6 })).toBe('Place it on an ichor well');

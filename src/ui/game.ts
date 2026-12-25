@@ -9,6 +9,7 @@ import { FOE, FRIEND, GOLD, ORE, Renderer } from '../render/renderer.ts';
 import type { ViewState } from '../render/renderer.ts';
 import { icon } from '../render/stage.ts';
 import { ambience, play, suspend } from './audio.ts';
+import { fullScreen } from './screen.ts';
 import { el, glyph, press, store } from './dom.ts';
 import { attachInput } from './input.ts';
 
@@ -324,7 +325,7 @@ export class Game {
     u.pad = el('div', { class: 'pad' }, u.acts, u.army);
     u.pause = el('div', { class: 'veil', hidden: true }, el('div', { class: 'panel' }, el('h2', {}, 'Paused'),
       el('button', { class: 'primary', type: 'button', onclick: () => this.setPaused(false) }, 'Resume'),
-      el('button', { type: 'button', onclick: () => this.onExit(null) }, 'Leave match')));
+      ...fullScreen(), el('button', { type: 'button', onclick: () => this.onExit(null) }, 'Leave match')));
     const mini = this.mini, jump = (e: PointerEvent) => { const b = mini.getBoundingClientRect(); this.look(((e.clientX - b.left) / b.width) * this.world.map.w, ((e.clientY - b.top) / b.height) * this.world.map.h); this.panned += 99; };
     mini.addEventListener('pointerdown', e => { e.preventDefault(); mini.setPointerCapture(e.pointerId); jump(e); });
     mini.addEventListener('pointermove', e => { if (e.buttons) jump(e); });
@@ -349,7 +350,7 @@ export class Game {
     this.cost(root, cin, ich);
     press(root, () => {
       if (d && 'size' in d) this.startGhost(d);
-      else { const b = this.pickedBuilding(); this.do({ t: 'train', unit: id, building: b?.id }, 'tap'); this.updateHud(); }
+      else { this.do({ t: 'train', unit: id }, 'tap'); this.updateHud(); }
     }, () => this.info(d), () => { this.ui.info.hidden = true; });
     return { root, count, id, key: '' };
   }

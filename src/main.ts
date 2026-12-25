@@ -6,13 +6,14 @@ import { el } from './ui/dom.ts';
 import { BUILDINGS, UNITS } from './sim/data.ts';
 import { Game } from './ui/game.ts';
 import type { MatchSetup } from './ui/game.ts';
+import { keepFull } from './ui/screen.ts';
 import { prepareGraphics, resolve, showMenu, showResult } from './ui/menu.ts';
 
 const host = document.getElementById('app')!;
 let game: Game | null = null;
 
 function start(s: MatchSetup) {
-  unlock();
+  unlock(); keepFull();
   try { prepareGraphics(); game = new Game(host, s, r => {
     if (!r) { game?.destroy(); game = null; showMenu(host, start, 'setup'); return; }
     ambience(false);
