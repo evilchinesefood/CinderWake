@@ -42,6 +42,14 @@ Cinder is gathered by workers automatically. Ichor comes from a tap building on 
 - **The simulation is separate and repeatable.** Fixed 20 steps a second, seeded randomness, and every action is a plain command. That allows headless tests, AI against AI balance runs, and online play later by exchanging commands.
 - **Flow-field pathing.** One path calculation serves every unit going to the same place.
 
+## Art direction samples
+
+Three candidates, each showing the same battle built from the same original 3D models in `art/`. Render them again with `node art/shoot.mjs`.
+
+1. [Forged Neon](art/1-forged-neon.jpg): night, dark metal, glowing edges
+2. [Ember Dusk](art/2-ember-dusk.jpg): low sun, worn paint, real shadows
+3. [Ash and Ink](art/3-ash-and-ink.jpg): flat color, ink outlines, graphic novel feel
+
 ## Balance method
 
 `npm run balance` plays every pairing on every map from both sides. Targets: each faction wins 45 to 55% overall, no single pairing beyond 60%, no side of a map favored, no unfinished matches, and each difficulty beating the one below. This measures AI play only. Human play will need its own adjustments.
