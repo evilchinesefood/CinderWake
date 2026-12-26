@@ -11,12 +11,14 @@ npm install
 npm run dev        # prints a network address you can open on your phone
 npm test           # rules, maps, pathing, replay checks
 npm run build      # production files in dist/
-npm run smoke      # plays the built game on emulated phones (needs Playwright)
+npm run smoke      # plays the built game on emulated phones, about a minute (needs Playwright)
+                   # add `-- some/folder` to also save full quality pictures, which is slower
 npm run balance -- 4 hard   # AI against AI, prints win rates
 npm run build:single        # the whole game as one HTML file
+node scripts/icons.mjs      # redraws the app icons and the logo
 ```
 
-To put it on an iPhone home screen, open the hosted page in Safari, tap Share, then Add to Home Screen. `dist/` is plain static files, so any static host works.
+To put it on an iPhone home screen, open the hosted page in Safari, tap Share, then Add to Home Screen. On Android and desktop the game shows an Add to phone button when the browser allows it. `dist/` is plain static files, so any static host works.
 
 ## Where things are
 

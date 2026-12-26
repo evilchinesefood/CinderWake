@@ -25,7 +25,9 @@ function start(s: MatchSetup) {
   }
   if (new URLSearchParams(location.search).has('debug')) Object.assign(window, { game, defs: { UNITS, BUILDINGS } });
 }
-showMenu(host, start);
+// The phone's own menu on the app icon can open a page directly.
+const wish = new URLSearchParams(location.search).get('go');
+showMenu(host, start, wish === 'setup' || wish === 'help' ? wish : 'home');
 addEventListener('pointerdown', unlock);
 // Stop iOS from zooming the page when buttons are tapped quickly.
 document.addEventListener('dblclick', e => e.preventDefault());

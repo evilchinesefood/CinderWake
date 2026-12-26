@@ -3,25 +3,30 @@ import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 import { preview } from 'vite';
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
-const out = process.argv[2] ?? 'dist/shots'; mkdirSync(out, { recursive: true });
+// Full quality pictures are slow without a graphics chip, so they are only taken when a folder is given.
+const fine = !!process.argv[2], out = process.argv[2] ?? 'dist/shots'; mkdirSync(out, { recursive: true });
 const server = await preview({ preview: { port: 4179, strictPort: true } });
-const browser = await chromium.launch(), fails = [];
-const check = (n, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${n} ${extra}`); if (!ok) fails.push(n); };
+const fails = [];
+const t0 = Date.now(), check = (n, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${String(Math.round((Date.now() - t0) / 1000)).padStart(3)}s ${n} ${extra}`); if (!ok) fails.push(n); };
 
-/** `part` 1 covers the camera and building, part 2 covers fighting. They run side by side to save time. */
+/** Part 'menu' covers the home screen, part 1 the camera and building, part 2 fighting. They run side by side to save time. */
 async function phone(name, device, faction, part) {
-  const ctx = await browser.newContext({ ...device }), page = await ctx.newPage(), cdp = await ctx.newCDPSession(page), errors = [];
+  // Each phone gets its own browser: one browser draws all its pages on a single processor core.
+  const browser = await chromium.launch(), ctx = await browser.newContext({ ...device, ...(fine ? {} : { deviceScaleFactor: 1 }) }), page = await ctx.newPage(), cdp = await ctx.newCDPSession(page), errors = [];
   page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push(m.text()));
   // The checks run on the light picture because there is no graphics chip here; screenshots use the full one.
   const quality = m => page.evaluate(q => { if (window.game) { game.r.s.mode = q; game.r.resize(); game.r.draw(1, 0.016); } }, m);
-  const shot = async (n, full = false) => { if (full) await quality('high'); await page.screenshot({ path: `${out}/${name}-${n}.png` }); if (full) await quality('auto'); };
+  const shot = async (n, full = false) => { if (!fine) return; if (full) await quality('high'); await page.screenshot({ path: `${out}/${name}-${n}.png` }); if (full) await quality('auto'); };
   const touch = (type, ...pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
   const g = f => page.evaluate(f);
+  if (!fine) await page.addInitScript(() => { if (!localStorage.getItem('cinderwake.choice')) localStorage.setItem('cinderwake.choice', '{"gfx":"light"}'); });
   await page.goto('http://localhost:4179/?debug'); await page.waitForTimeout(500);
-  if (part === 1) {
+  if (part === 'menu') {
     await page.waitForSelector('.menu canvas.field'); check('home screen shows the live scene', true);
-    const shake = page.getByRole('button', { name: /^Shake/ }), first = await shake.innerText(); await shake.tap(); const flipped = await shake.innerText(); await shake.tap(); check('shake turns off and on', first === 'Shake on' && flipped === 'Shake off' && (await shake.innerText()) === 'Shake on');
     await shot('home');
+    const small = () => g(() => [...document.querySelectorAll('.menu button')].filter(b => b.offsetParent && (b.offsetHeight < 44 || b.offsetWidth < 44) && !b.closest('.seg')).map(b => b.textContent || b.ariaLabel));
+    const tiny = await small(); check('home screen buttons are big enough for a thumb', !tiny.length, tiny.join(', '));
+    const lap = await g(() => { const e = [...document.querySelectorAll('.home button, .home h1')].filter(b => b.offsetParent).map(b => [b.textContent || b.ariaLabel, b.getBoundingClientRect()]); return e.flatMap(([a, p], i) => e.slice(i + 1).filter(([, q]) => p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom).map(([b]) => `${a} over ${b}`)); }); check('nothing on the home screen overlaps', !lap.length, lap.join(', '));
     const full = () => g(() => !!document.fullscreenElement);
     await page.getByRole('button', { name: 'Full screen', exact: true }).tap(); await page.waitForTimeout(300); const went = await full();
     await page.getByRole('button', { name: 'Exit full screen' }).tap(); await page.waitForTimeout(300);
@@ -29,8 +34,17 @@ async function phone(name, device, faction, part) {
     // iPhone Safari has no full screen for web pages, so the button has to explain what to do instead.
     await g(() => { Object.defineProperty(document, 'fullscreenEnabled', { get: () => false, configurable: true }); }); await page.getByRole('button', { name: 'Full screen', exact: true }).tap();
     check('iPhone gets home screen steps', /Add to Home Screen/.test(await page.locator('.fullhelp').innerText())); await shot('fullhelp'); await g(() => { delete document.fullscreenEnabled; });
+    // Every switch in Settings has to change, say so, and still be there after a reload.
+    await page.getByRole('button', { name: 'Settings' }).tap(); const flips = [];
+    for (const n of ['Sound', 'Screen shake', 'Tips']) { const s = page.getByRole('switch', { name: n }), a = await s.getAttribute('aria-checked'); await s.tap(); flips.push(a === 'true' && (await s.getAttribute('aria-checked')) === 'false'); }
+    await page.getByRole('radio', { name: 'Auto' }).tap(); await shot('settings'); const kept = await g(() => { const c = JSON.parse(localStorage.getItem('cinderwake.choice')); return !c.sound && !c.shake && c.gfx === 'auto' && localStorage.getItem('cinderwake.tipsDone') === 'true'; });
+    check('settings change and are kept', flips.every(Boolean) && kept, `${flips} ${kept}`);
+    for (const n of ['Sound', 'Screen shake', 'Tips']) await page.getByRole('switch', { name: n }).tap(); await page.getByRole('radio', { name: 'Light' }).tap(); await page.getByRole('button', { name: 'Back' }).tap();
+    await page.getByRole('button', { name: 'How to play' }).tap(); await shot('help');
+    const art = await g(() => ({ pics: document.querySelectorAll('.guide .pic').length, blank: [...document.querySelectorAll('.guide .pic')].filter(p => !p.children.length || p.innerHTML.includes('undefined') || p.innerHTML.includes('NaN')).length, beats: document.querySelectorAll('.beats li').length })); check('the guide has a picture for every step', art.pics >= 16 && !art.blank && art.beats === 5, JSON.stringify(art)); await page.getByRole('button', { name: 'Back' }).tap();
+    check(`${name}: no errors`, !errors.length, errors.join(' | ')); await browser.close(); return;
   }
-  await page.getByRole('button', { name: 'Play', exact: true }).tap();
+  await page.getByRole('button', { name: 'Change match' }).tap();
   await page.getByRole('radio', { name: faction }).first().tap(); await page.waitForTimeout(150);
   // Half the phones play in rough weather, so both versions of the map get every check below.
   const wild = part === 1 || name === 'portrait'; if (wild) { await page.getByRole('radio', { name: 'Eruption' }).tap(); await page.waitForTimeout(150); }
@@ -45,15 +59,19 @@ async function phone(name, device, faction, part) {
   // With no drawer open, the interface should leave most of the screen to the battlefield.
   const free = await g(() => 1 - [...document.querySelectorAll('.res,.nav,.tabs,.pad')].reduce((a, e) => { const q = e.getBoundingClientRect(); return a + q.width * q.height; }, 0) / (innerWidth * innerHeight));
   check(`${name}: battlefield is clear`, free > 0.85, `(${Math.round(free * 100)}%)`);
-  await page.getByRole('button', { name: 'Train', exact: true }).tap(); await shot('train');
+  await page.locator('.tab', { hasText: 'Train' }).tap(); await shot('train');
+  // A card that waits for a building leads to that building.
+  await page.locator('.card').nth(4).tap(); await page.waitForTimeout(200);
+  check(`${name}: a locked card shows what to build`, /^Build a .* first$/.test(await page.locator('.toast').innerText()) && await g(() => !document.querySelector('.cards').hidden && document.querySelectorAll('.card.here').length === 1)); await shot('locked');
+  await page.locator('.tab', { hasText: 'Train' }).tap(); await page.waitForTimeout(100);
   const { width: W, height: H } = page.viewportSize();
   // Nothing in the HUD may overlap or leave the screen.
   const boxes = await g(() => ['.res', '.nav', '.tabs', '.cards', '.pad', '.tip'].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return { s, on: r.width > 0, l: r.left, t: r.top, r: r.right, b: r.bottom }; }).filter(b => b.on));
   const hits = []; boxes.forEach((a, i) => { if (a.l < 0 || a.t < 0 || a.r > W || a.b > H) hits.push(`${a.s} off screen`); boxes.slice(i + 1).forEach(b => { if (a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b) hits.push(`${a.s} over ${b.s}`); }); });
   check(`${name}: HUD fits`, !hits.length, hits.join(', '));
-  const clipped = await g(() => [...document.querySelectorAll('.nm')].filter(e => e.scrollWidth > e.parentElement.clientWidth + 1).map(e => e.textContent));
+  const clipped = await g(() => [...document.querySelectorAll('.nm,.need:not([hidden])')].filter(e => e.scrollWidth > e.parentElement.clientWidth + 1).map(e => e.textContent));
   check(`${name}: unit names fit`, !clipped.length, clipped.join(', '));
-  if (!part) { check(`${name}: no errors`, !errors.length, errors.join(' | ')); await ctx.close(); return; }
+  if (!part) { check(`${name}: no errors`, !errors.length, errors.join(' | ')); await browser.close(); return; }
 
   if (part === 1) {
   const cam0 = await g(() => ({ x: game.r.cam.x, z: game.r.cam.zoom }));
@@ -77,16 +95,21 @@ async function phone(name, device, faction, part) {
   if (part === 1) {
     // Even with one building selected, orders are shared between every building that can fill them.
     const pair = await g(() => { const w = game.world, a = w.buildings[0]; w.teams[0].cinder = 900; a.queue.length = 0; const b = w.placeBuilding(0, a.def, a.cx + 6, a.cy - 5); b.done = true; b.progress = 1; b.hp = b.def.hp; game.select([a.id]); return [a.id, b.id]; });
-    await page.getByRole('button', { name: 'Train', exact: true }).tap(); for (let i = 0; i < 2; i++) await page.locator('.card').first().tap();
+    await page.locator('.tab', { hasText: 'Train' }).tap(); for (let i = 0; i < 2; i++) await page.locator('.card').first().tap();
     const lens = await page.evaluate(ids => ids.map(i => game.world.byId.get(i).queue.length), pair); check('two orders go to two buildings', lens.join() === '1,1', `(${lens})`);
     // Repeat keeps both buildings at work without another tap, until it is switched off.
     const again = page.locator('.again').first(), busy = () => g(() => game.world.buildings.filter(b => b.team === 0 && b.queue.length).length); await again.tap(); await page.waitForTimeout(200);
     check('Repeat switches on', (await g(() => game.world.teams[0].repeat.length)) === 1 && (await again.getAttribute('aria-pressed')) === 'true' && await page.locator('.tab em').isVisible()); await shot('repeat');
     await g(() => { for (const b of game.world.buildings) b.queue.length = 0; game.world.teams[0].cinder = 900; for (let i = 0; i < 25; i++) game.tick(); }); check('Repeat fills idle buildings', (await busy()) >= 2);
     await again.tap(); await page.waitForTimeout(200); await g(() => { for (const b of game.world.buildings) b.queue.length = 0; for (let i = 0; i < 25; i++) game.tick(); }); check('Repeat switches off', (await busy()) === 0 && (await again.getAttribute('aria-pressed')) === 'false');
-    await page.getByRole('button', { name: 'Pause' }).tap(); await shot('pause'); await page.getByRole('button', { name: 'Resume' }).tap();
+    await page.getByRole('button', { name: 'Pause' }).tap(); await shot('pause');
+    await page.getByRole('button', { name: 'How to play' }).tap(); await shot('pause-help'); const read = await page.locator('.hud .guide .pic').count(); await page.locator('.hud .guide').getByRole('button', { name: 'Back' }).tap(); check('the guide opens during a match', read >= 16 && !(await page.locator('.hud .guide').isVisible()) && await g(() => game.paused));
+    await page.getByRole('button', { name: 'Leave match' }).tap(); check('leaving takes a second tap', await page.getByRole('button', { name: 'Tap again to leave' }).isVisible() && await g(() => game.paused));
+    await page.getByRole('button', { name: 'Resume' }).tap();
+    const hide = page.getByRole('button', { name: 'Hide tips' }); if (await hide.isVisible()) await hide.tap(); await page.getByRole('button', { name: 'Pause' }).tap(); const tips = page.getByRole('switch', { name: 'Tips' }), off = await tips.getAttribute('aria-checked'); await tips.tap(); check('the Tips switch follows the match', off === 'false' && (await tips.getAttribute('aria-checked')) === 'true' && await g(() => !document.querySelector('.tip').hidden)); await page.getByRole('button', { name: 'Resume' }).tap();
+    await page.locator('.res').tap(); check('the numbers at the top explain themselves', /Cinder.*Ichor.*Army/s.test(await page.locator('.about').innerText())); await shot('about'); await page.locator('.about').tap(); check('and close again', !(await page.locator('.about').isVisible()));
   }
-  if (part === 1) { check(`${name}: no errors`, !errors.length, errors.join(' | ')); await ctx.close(); return; }
+  if (part === 1) { check(`${name}: no errors`, !errors.length, errors.join(' | ')); await browser.close(); return; }
 
   // Drawing every third frame leaves the fight checks quicker without skipping any. The first half draws them all.
   await g(() => { const r = game.r, d = r.draw.bind(r); let n = 0, owed = 0; window.everyFrame = false; r.draw = (a, dt) => { owed += dt; if (!window.everyFrame && n++ % 3) return; d(a, owed); owed = 0; }; });
@@ -99,12 +122,13 @@ async function phone(name, device, faction, part) {
   await page.getByRole('button', { name: 'Build', exact: true }).tap(); await page.locator('.card').nth(3).tap(); await page.waitForTimeout(100); await page.getByRole('button', { name: 'Build here' }).tap();
   await g(() => { for (let i = 0; i < 20 * 35; i++) game.tick(); });
   check('all three production buildings finish', await g(() => ['core', 'hall', 'forge'].every(r => game.world.has(0, r))));
-  await page.getByRole('button', { name: 'Train', exact: true }).tap();
+  await page.locator('.tab', { hasText: 'Train' }).tap();
   for (const i of [1, 2, 3, 4, 5]) await page.locator('.card').nth(i).tap();
   await g(() => { for (let i = 0; i < 20 * 45; i++) game.tick(); });
   for (const i of [1, 2, 4]) await page.locator('.card').nth(i).tap();
   await g(() => { for (let i = 0; i < 20 * 40; i++) game.tick(); });
-  await page.getByRole('button', { name: 'Army' }).tap(); await page.waitForTimeout(150);
+  await page.locator('.pad').getByRole('button', { name: 'Army' }).tap(); await page.waitForTimeout(150);
+  await shot('save'); check('only one empty squad is offered', (await g(() => [...document.querySelectorAll('.squad')].map(b => (getComputedStyle(b).visibility === 'visible' ? b.innerText.replace(/\s+/g, ' ') : '-')).join('|'))) === '+ Save|-|-');
   const army = await g(() => game.view.selected.size); check('Army closes the drawer', await g(() => document.querySelector('.cards').hidden)); check('Army selects fighters', army >= 5, `(${army})`);
   await page.getByRole('button', { name: 'Squad 1' }).tap(); await page.getByRole('button', { name: 'Clear selection' }).tap(); await page.getByRole('button', { name: 'Squad 1' }).tap();
   check('squads save and recall', (await g(() => game.view.selected.size)) === army);
@@ -112,7 +136,7 @@ async function phone(name, device, faction, part) {
   // These drags are about the controls, so nobody may die on the way.
   await g(() => { for (const u of game.army()) u.hp = 1e6; });
   // Pull the army out of its button and drop it on the map, on the minimap, and back where it came from.
-  const pull = async (label, [x1, y1], back, rest = 0) => { const b = await page.getByRole('button', { name: label }).boundingBox(), x0 = b.x + b.width / 2, y0 = b.y + b.height / 2; await touch('touchStart', [x0, y0]); if (rest) await page.waitForTimeout(rest); for (let i = 1; i <= 6; i++) await touch('touchMove', [x0 + ((x1 - x0) * i) / 6, y0 + ((y1 - y0) * i) / 6]); await page.waitForTimeout(120); if (label === 'Army' && !back) await shot('drag'); if (back) { await touch('touchMove', [x0, y0]); await page.waitForTimeout(250); } const s = await g(() => game.view.send && { on: game.view.send.on, n: game.view.send.ids.length }); await touch('touchEnd'); await page.waitForTimeout(100); return s; };
+  const pull = async (label, [x1, y1], back, rest = 0) => { const b = await page.locator('.pad').getByRole('button', { name: label }).boundingBox(), x0 = b.x + b.width / 2, y0 = b.y + b.height / 2; await touch('touchStart', [x0, y0]); if (rest) await page.waitForTimeout(rest); for (let i = 1; i <= 6; i++) await touch('touchMove', [x0 + ((x1 - x0) * i) / 6, y0 + ((y1 - y0) * i) / 6]); await page.waitForTimeout(120); if (label === 'Army' && !back) await shot('drag'); if (back) { await touch('touchMove', [x0, y0]); await page.waitForTimeout(250); } const s = await g(() => game.view.send && { on: game.view.send.on, n: game.view.send.ids.length }); await touch('touchEnd'); await page.waitForTimeout(100); return s; };
   await g(() => { const w = game.world, go = w.issue.bind(w); window.orders = 0; w.issue = (t, c) => { if (t === 0) window.orders++; return go(t, c); }; }); const count = () => g(() => window.orders), gone = () => g(() => game.view.send === null);
   await g(() => game.select([])); const open = await g(() => { const c = game.r.cam, w = game.world; for (let y = 90; y < c.vh - 120; y += 24) for (let x = 120; x < c.vw - 220; x += 30) { const [a, b] = c.toWorld(x, y); if (!w.map.wall[w.cell(a, b)] && ![...w.units, ...w.nodes].some(u => Math.hypot(u.x - a, u.y - b) < 1.6) && !w.buildings.some(u => Math.hypot(u.x - a, u.y - b) < 3.4)) return { p: [x, y], at: [a, b] }; } });
   const held = await pull('Army', open.p), sent = await page.evaluate(at => game.army().filter(u => u.order.t === 'move' && !u.order.run && Math.hypot(u.order.gx - at[0], u.order.gy - at[1]) < 6).length, open.at);
@@ -136,7 +160,7 @@ async function phone(name, device, faction, part) {
   await g(() => game.select([])); await page.waitForTimeout(350);
   await touch('touchStart', [150, 70]); await page.waitForTimeout(330); for (let i = 1; i <= 6; i++) await touch('touchMove', [150 + (i * (W - 330)) / 6, 70 + (i * (H - 190)) / 6]); await shot('box'); await touch('touchEnd');
   check('hold and drag box-selects', (await g(() => game.view.selected.size)) > 0);
-  await page.getByRole('button', { name: 'Army' }).tap(); await page.getByRole('button', { name: 'Attack' }).tap();
+  await page.locator('.pad').getByRole('button', { name: 'Army' }).tap(); await page.getByRole('button', { name: 'Attack' }).tap();
   await g(() => { for (let i = 0; i < 20 * 60 && game.world.teams[1].stats.lost + game.world.teams[0].stats.lost < 3; i++) game.tick(); const u = game.world.units.find(v => v.team === 0 && v.target) ?? game.world.units.find(v => v.team === 0 && v.def.role !== 'worker'); if (u) game.look(u.x, u.y); });
   await page.waitForTimeout(700); await shot('battle', true);
   const fps = await g(() => (window.everyFrame = true) && new Promise(ok => { let n = 0; const t = performance.now(); const f = () => { if (++n < 90) requestAnimationFrame(f); else ok((n * 1000) / (performance.now() - t)); }; requestAnimationFrame(f); }));
@@ -145,7 +169,7 @@ async function phone(name, device, faction, part) {
   check('resting on a squad before dragging still sends it', slow?.on && slow.n === full && (await squad()) === full && (await count()) > n0, `(${full}, ${await squad()})`);
   const pb = await page.getByRole('button', { name: 'Pause' }).boundingBox(), n1 = await count(), stray = await pull('Army', [pb.x + pb.width / 2, pb.y + pb.height / 2]); check('dropping on another button cancels', stray && !stray.on && (await count()) === n1 && !(await g(() => game.paused)));
   // Whatever the enemy has shown, the Train cards point at something that beats it.
-  await g(() => { const w = game.world, d = Object.values(defs.UNITS).find(v => v.faction === w.teams[1].faction && v.role === 'ranged'); game.foes.set(w.buildings.find(b => b.team === 1).id, d); }); await page.getByRole('button', { name: 'Train', exact: true }).tap(); await page.waitForTimeout(300);
+  await g(() => { const w = game.world, d = Object.values(defs.UNITS).find(v => v.faction === w.teams[1].faction && v.role === 'ranged'); game.foes.set(w.buildings.find(b => b.team === 1).id, d); }); await page.locator('.tab', { hasText: 'Train' }).tap(); await page.waitForTimeout(300);
   const lit = await page.locator('.card.answer').count(), hint = lit ? await page.locator('.card.answer .foe').first().getAttribute('alt') : ''; check('Train cards show what beats the enemy', lit >= 1 && lit <= 2 && /^Good against/.test(hint), `(${lit}, ${hint})`); await shot('answers');
   await g(() => { const w = game.world; for (const v of w.buildings.filter(b => b.team === 1 && b.def.role === 'core')) w.damage(null, 'siege', 1e5, v); });
   await page.waitForSelector('.game.ending'); await page.waitForTimeout(1500);
@@ -153,14 +177,25 @@ async function phone(name, device, faction, part) {
   await page.touchscreen.tap(W / 2, H / 2); await page.waitForSelector('.end', { timeout: 2500 }).catch(() => {}); await page.waitForTimeout(700);
   check('match ends with a result screen', await page.locator('.end').isVisible()); await shot('result');
   check(`${name}: no errors`, !errors.length, errors.join(' | '));
-  await ctx.close();
+  await browser.close();
 }
 const D = devices, small = { ...D['iPhone SE landscape'], viewport: { width: 667, height: 325 } };
+/** Play starts at once with the last choices, whatever they were. */
+async function again() {
+  const browser = await chromium.launch(), ctx = await browser.newContext({ ...D['iPhone 15 landscape'], deviceScaleFactor: 1 }), page = await ctx.newPage(), errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => localStorage.setItem('cinderwake.choice', JSON.stringify({ mine: 'choir', theirs: 'bloom', level: 'hard', map: 'gone-map', gfx: 'light', sound: false })));
+  await page.goto('http://localhost:4179/?debug'); await page.waitForTimeout(600); const card = await page.getByRole('button', { name: 'Change match' }).innerText();
+  await page.getByRole('button', { name: 'Play', exact: true }).tap(); await page.waitForFunction(() => window.game);
+  const got = await page.evaluate(() => [game.world.teams.map(t => t.faction).join(), game.world.map.w > 0]);
+  check('Play starts the match shown on the card', got[0] === 'choir,bloom' && got[1] && /Choir against the Bloom/.test(card) && /Hard/.test(card), `${got} (${card.replace(/\s+/g, ' ')})`); check('Play: no errors', !errors.length, errors.join(' | ')); await browser.close();
+}
 await Promise.all([
+  again(),
+  phone('menu', D['iPhone 15 landscape'], null, 'menu'),
   phone('controls', D['iPhone 15 landscape'], /Compact/, 1),
   phone('combat', D['iPhone 15 landscape'], /Compact/, 2),
   phone('small', small, /Bloom/, 0),
   phone('portrait', D['iPhone 15'], /Choir/, 0),
 ]);
-await browser.close(); await new Promise(ok => server.httpServer.close(ok));
+await new Promise(ok => server.httpServer.close(ok));
 if (fails.length) { console.error(`${fails.length} failed`); process.exit(1); }

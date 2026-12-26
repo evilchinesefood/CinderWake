@@ -10,18 +10,21 @@ import { FOE, FRIEND, GOLD, ORE, Renderer } from '../render/renderer.ts';
 import type { ViewState } from '../render/renderer.ts';
 import { icon } from '../render/stage.ts';
 import { ambience, play, suspend } from './audio.ts';
-import { shakeButton } from './menu.ts';
-import { fullScreen } from './screen.ts';
+import { guide } from './guide.ts';
+import { button, settingRows } from './settings.ts';
 import { el, glyph, press, store } from './dom.ts';
 import type { Drag } from './dom.ts';
 import { attachInput } from './input.ts';
 
 export interface MatchSetup { mine: FactionId; theirs: FactionId; level: Level; map: MapDef; /** The map's rough-weather version. Looks and sound only. */ storm?: boolean; seed: number }
 export interface MatchResult { won: boolean; time: number; stats: World['teams'][0]['stats'] }
-interface Card { slot: HTMLElement; root: HTMLButtonElement; count: HTMLElement; /** Tiny enemy portrait: what this unit is good against right now. */ foe: HTMLImageElement; again: HTMLButtonElement | null; id: string; key: string }
+interface Card { slot: HTMLElement; root: HTMLButtonElement; count: HTMLElement; /** What it is waiting for, in place of the price. */ need: HTMLElement; /** How far along the one being made is. */ bar: HTMLElement; /** Tiny enemy portrait: what this unit is good against right now. */ foe: HTMLImageElement; again: HTMLButtonElement | null; id: string; key: string }
 
 const ME: Team = 0;
 const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+
+/** Short reasons that fit on a card. */
+const WAIT: Record<string, string> = { 'Army cap reached': 'No room', 'Army is full': 'Army full', 'Queue is full': 'Queue full', 'In progress': 'Working', 'Fully upgraded': 'Complete' };
 
 export class Game {
   world: World; ai: AI; r: Renderer; view: ViewState = { me: ME, selected: new Set(), ghost: null, box: null, send: null };
@@ -141,14 +144,16 @@ export class Game {
   private skip() { if (this.ended && !this.shown && performance.now() > this.skipAt) this.r.settle(); }
   setPaused(v: boolean) {
     if (this.ended) return;
-    this.paused = v; this.ui.pause.hidden = !v; this.view.send = null;
+    this.paused = v; this.ui.pause.hidden = !v; this.view.send = null; this.leaving = false; this.ui.leave.textContent = 'Leave match'; this.ui.leave.classList.remove('sure'); this.read(false); this.about(false);
+    // Built afresh each time, because tips and full screen can also change outside the panel.
+    this.ui.sets.replaceChildren(...(v ? settingRows(() => this.r.resize(), { get: () => this.tipsOn && this.tip < this.tips().length, set: on => { this.tipsOn = on; store.set('tipsDone', !on); if (on && this.tip >= this.tips().length) this.tip = 0; this.showTip(); } }) : []));
   }
 
   // ---------------------------------------------------------------- commands
 
   private do(c: Command, sound: 'order' | 'tap' = 'order'): boolean {
     const err = this.world.issue(ME, c);
-    if (err) { this.toast(err); play('deny'); return false; }
+    if (err) { this.toast(err === 'Army cap reached' ? 'No room for more units. Tap the numbers at the top to see why.' : err, err === 'Army cap reached' ? 3 : undefined); this.lack(err); play('deny'); return false; }
     play(sound); return true;
   }
   look(x: number, y: number, glide = false) { this.r.cam.look(x, y, glide); }
@@ -296,7 +301,7 @@ export class Game {
     if (!ids.length) { this.toast(`Select units, then tap ${i + 1} to save them as a squad`); return; }
     // A unit belongs to one squad at a time.
     this.squads = this.squads.map((s, k) => (k === i ? ids : s.filter(id => !ids.includes(id))));
-    this.toast(`Squad ${i + 1} set`); play('tap'); this.updateHud();
+    this.toast(`Squad ${i + 1} saved. Tap ${i + 1} to pick it again.`); play('tap'); this.updateHud();
   }
   private center(ids: number[]) {
     const us = ids.map(i => this.world.byId.get(i)!).filter(Boolean);
@@ -307,7 +312,7 @@ export class Game {
 
   private startGhost(d: BuildingDef) {
     const why = this.world.buildBlock(ME, d.id);
-    if (why) { this.toast(why); play('deny'); return; }
+    if (why) { this.toast(why); this.lack(why); play('deny'); return; }
     const w = this.world, cam = this.r.cam, core = w.buildings.find(b => b.team === ME && b.def.role === 'core');
     let ox = cam.x, oy = cam.y;
     if (core && dist(ox, oy, core.x, core.y) > 14) { ox = core.x; oy = core.y; }
@@ -347,9 +352,11 @@ export class Game {
       const b = el('button', { class: cls, type: 'button' }, glyph(g), el('span', {}, label)); press(b, fn, hold); return b;
     };
     u.cin = el('b'); u.ich = el('b'); u.pop = el('b'); u.time = el('span', { class: 'time' });
-    u.res = el('div', { class: 'res' },
+    u.res = el('button', { class: 'res', type: 'button', title: 'What these are for', 'aria-expanded': 'false' },
       el('span', { class: 'cin', 'aria-label': 'Cinder' }, el('i'), u.cin), el('span', { class: 'ich', 'aria-label': 'Ichor' }, el('i'), u.ich),
-      el('span', { class: 'pop', 'aria-label': 'Army size' }, glyph('train'), u.pop), u.time);
+      el('span', { class: 'pop', 'aria-label': 'Army size' }, glyph('army'), u.pop), u.time);
+    press(u.res, () => { this.about(!!this.ui.about.hidden); play('tap'); });
+    u.about = el('div', { class: 'about', hidden: true }); press(u.about, () => this.about(false));
     const pauseBtn = btn('round', 'pause', 'Pause', () => this.setPaused(true));
     u.toast = el('div', { class: 'toast', role: 'status' });
     press(u.toast, () => { if (this.jump) this.look(...this.jump, true); this.jump = null; this.ui.toast.classList.remove('show', 'alarm'); });
@@ -377,14 +384,35 @@ export class Game {
       btn('big ret', 'retreat', 'Retreat', () => this.retreat()),
       btn('big atk', 'attack', 'Attack', () => this.charge()));
     u.pad = el('div', { class: 'pad' }, u.acts, u.army);
-    u.pause = el('div', { class: 'veil', hidden: true }, el('div', { class: 'panel' }, el('h2', {}, 'Paused'),
-      el('button', { class: 'primary', type: 'button', onclick: () => this.setPaused(false) }, 'Resume'),
-      ...fullScreen(), shakeButton(), el('button', { type: 'button', onclick: () => this.onExit(null) }, 'Leave match')));
+    // Leaving throws the match away, so it takes a second tap.
+    u.leave = button('Leave match', () => { if (this.leaving) { this.onExit(null); return; } this.leaving = true; u.leave.textContent = 'Tap again to leave'; u.leave.classList.add('sure'); });
+    u.pause = el('div', { class: 'veil', hidden: true }, el('div', { class: 'panel wide' }, el('div', { class: 'ways' }, el('h2', {}, 'Paused'),
+      button('Resume', () => this.setPaused(false), 'primary'), button('How to play', () => this.read(true)), u.leave),
+      u.sets = el('div', { class: 'sets' })));
+    u.guide = el('div', { class: 'screen text guide', hidden: true });
     const mini = this.mini, jump = (e: PointerEvent) => { const b = mini.getBoundingClientRect(); this.look(((e.clientX - b.left) / b.width) * this.world.map.w, ((e.clientY - b.top) / b.height) * this.world.map.h); this.panned += 99; };
     mini.addEventListener('pointerdown', e => { e.preventDefault(); mini.setPointerCapture(e.pointerId); jump(e); });
     mini.addEventListener('pointermove', e => { if (e.buttons) jump(e); });
     void f;
-    return el('div', { class: 'hud' }, el('div', { class: 'top' }, u.res, u.nav = el('div', { class: 'nav' }, btn('round', 'home', 'Go to base', () => this.home()), pauseBtn, mini)), u.toast, u.tip, u.menu, u.dock, u.pad, u.ghost, u.pause);
+    return el('div', { class: 'hud' }, el('div', { class: 'top' }, u.res, u.nav = el('div', { class: 'nav' }, btn('round', 'home', 'Go to base', () => this.home()), pauseBtn, mini)), u.toast, u.tip, u.about, u.menu, u.dock, u.pad, u.ghost, u.pause, u.guide);
+  }
+  private leaving = false; private aboutKey = '';
+  /** Opens or closes the picture guide over the pause panel. */
+  private read(on: boolean) {
+    const g = this.ui.guide; g.hidden = !on; if (!on) { g.replaceChildren(); return; }
+    const back = el('button', { type: 'button', class: 'round', 'aria-label': 'Back' }, glyph('back')); press(back, () => { this.read(false); play('tap'); });
+    g.replaceChildren(el('header', {}, back, el('h2', {}, 'How to play')), ...guide(this.world.teams[ME].faction)); g.scrollTop = 0;
+  }
+  /** What the numbers at the top stand for, opened by tapping them. */
+  private about(on: boolean) {
+    if (!on && this.ui.about.hidden) return;
+    const p = this.ui.about, w = this.world, f = w.teams[ME].faction, nm = (r: string) => buildingsOf(f).find(b => b.role === r)!.name; p.hidden = !on; this.ui.res.setAttribute('aria-expanded', String(on)); this.ui.tip.classList.toggle('under', on); if (!on) return;
+    const n = w.units.filter(u => u.team === ME && u.def.role === 'worker').length, pumps = w.buildings.filter(b => b.team === ME && b.done && b.def.role === 'tap').length;
+    const row = (cls: string, mark: Element, name: string, text: string) => el('p', { class: cls }, mark, el('span', {}, el('b', {}, name), ` ${text}`));
+    const key = [n, pumps, w.pop(ME), w.popCap(ME)].join(); if (key === this.aboutKey && p.childElementCount) return; this.aboutKey = key;
+    p.replaceChildren(row('cin', el('i'), 'Cinder', `pays for everything. ${n} ${n === 1 ? 'worker digs' : 'workers dig'} it up.`),
+      row('ich', el('i'), 'Ichor', `pays for strong units and upgrades. ${pumps ? `${pumps} ${nm('tap')}${pumps > 1 ? 's draw' : ' draws'} it.` : `Build a ${nm('tap')} on a blue well.`}`),
+      row('pop', glyph('army'), 'Army', `${w.pop(ME)} of ${w.popCap(ME)}. More ${nm('core')}, ${nm('hall')} or ${nm('forge')} buildings make room for more.`));
   }
   /** Opens one drawer, or closes it to give the battlefield the space back. */
   private setTab(t: 'train' | 'build' | null) {
@@ -393,6 +421,7 @@ export class Game {
     const f = this.world.teams[ME].faction;
     if (!t) { this.cards = []; this.ui.info.hidden = true; this.updateHud(); return; }
     this.cards = (t === 'train' ? unitsOf(f) : buildingsOf(f)).map(d => this.card(d.id, d.name, d.cinder, d.ichor, d));
+    if (t) this.about(false);
     if (t === 'build') this.cards.push(this.card(UPGRADE.id, 'Upgrade', 0, 0, null));
     this.ui.cards.replaceChildren(...this.cards.map(c => c.slot));
     this.updateHud();
@@ -402,7 +431,9 @@ export class Game {
     const pic = d ? el('img', { src: icon(id), alt: '', draggable: false }) : glyph('up');
     const root = el('button', { class: 'card', type: 'button' }, pic, el('span', { class: 'nm' }, name), el('span', { class: 'cost' }), count);
     this.cost(root, cin, ich);
+    const need = el('span', { class: 'need', hidden: true }), bar = el('s', { hidden: true }); root.append(need, bar, glyph('lock')); root.lastElementChild!.classList.add('shutter');
     press(root, () => {
+      if (this.missing(id)) return;
       if (d && 'size' in d) this.startGhost(d);
       else { this.do({ t: 'train', unit: id }, 'tap'); this.updateHud(); }
     }, () => this.info(d), () => { this.ui.info.hidden = true; });
@@ -410,7 +441,14 @@ export class Game {
     if (d && 'role' in d && !('size' in d)) {
       again = el('button', { class: 'again', type: 'button', 'aria-label': `Keep training ${name}`, 'aria-pressed': 'false' }, glyph('repeat'), el('span', {}, 'Repeat')); press(again, () => this.keep(d as UnitDef));
     }
-    return { slot: el('div', { class: 'slot' }, again, root), root, count, foe, again, id, key: '' };
+    return { slot: el('div', { class: 'slot' }, again, root), root, count, need, bar, foe, again, id, key: '' };
+  }
+  /** A card that waits for a building shows where to get that building. */
+  private missing(id: string): boolean {
+    const w = this.world, why = UNITS[id] || id === UPGRADE.id ? w.trainBlock(ME, id) : w.buildBlock(ME, id); if (!why?.startsWith('Needs')) return false;
+    const d = buildingsOf(w.teams[ME].faction).find(b => why.endsWith(b.name))!; play('deny');
+    if (w.buildings.some(b => b.team === ME && b.def === d)) { this.toast(`${d.name} is not finished yet`); return true; }
+    this.setTab('build'); this.toast(`Build a ${d.name} first`, 2.6); this.cards.find(c => c.id === d.id)?.root.classList.add('here'); return true;
   }
   /** Repeat keeps every building that can make a unit busy with it. */
   private keep(d: UnitDef) {
@@ -439,6 +477,11 @@ export class Game {
     p.replaceChildren(el('b', {}, d.name), el('small', {}, ROLE_NAME[d.role] + (d.batch > 1 ? `, ${d.batch} per order` : '')), el('p', {}, d.blurb),
       strong ? el('p', { class: 'good' }, `Strong against ${strong}`) : '', weak ? el('p', { class: 'bad' }, `Weak against ${weak}`) : '');
   }
+  /** Marks the number that is too low, so a refusal shows what is missing. */
+  private lack(err: string) {
+    const e = this.ui.res.querySelector(err.includes('cinder') ? '.cin' : err.includes('ichor') ? '.ich' : err.startsWith('Army') ? '.pop' : 'none'); if (!e) return;
+    e.classList.remove('lack'); void (e as HTMLElement).offsetWidth; e.classList.add('lack');
+  }
   toast(msg: string, t = 1.8) { this.jump = null; this.ui.toast.classList.remove('alarm'); this.ui.toast.textContent = msg; this.ui.toast.classList.add('show'); this.toastT = t; }
 
   updateHud() {
@@ -452,16 +495,25 @@ export class Game {
       const up = c.id === UPGRADE.id, why = up || UNITS[c.id] ? w.trainBlock(ME, c.id) : w.buildBlock(ME, c.id);
       let n = 0;
       for (const b of w.buildings) if (b.team === ME) { if (BUILDINGS[c.id]) n += !b.done && b.def.id === c.id ? 1 : 0; else for (const q of b.queue) if (q.id === c.id) n++; }
-      const lvl = up ? UPGRADE.levels[Math.min(1, ts.upgrade)] : null, foe = good?.get(c.id), on = ts.repeat.includes(c.id), key = `${why ?? ''}|${n}|${ts.upgrade}|${foe?.id ?? ''}|${on}`;
+      const lvl = up ? UPGRADE.levels[Math.min(1, ts.upgrade)] : null, foe = good?.get(c.id), on = ts.repeat.includes(c.id), price = lvl ?? UNITS[c.id] ?? BUILDINGS[c.id], short = [ts.cinder < price.cinder, ts.ichor < price.ichor], key = `${why ?? ''}|${n}|${ts.upgrade}|${foe?.id ?? ''}|${on}|${short}`;
+      let far = 0; for (const b of w.buildings) if (b.team === ME) { const q = b.queue[0]; far = Math.max(far, !b.done && b.def.id === c.id ? b.progress : q?.id === c.id ? 1 - q.left / q.total : 0); }
+      c.bar.hidden = !n; c.bar.style.transform = `scaleX(${far.toFixed(3)})`;
       if (key === c.key) continue;
       c.key = key;
       c.root.classList.toggle('off', !!why); c.root.classList.toggle('locked', !!why && !why.startsWith('Not enough'));
       c.count.hidden = !n; c.count.textContent = String(n);
       if (lvl) this.cost(c.root, lvl.cinder, lvl.ichor);
+      const need = why ? (why.startsWith('Needs') ? why : WAIT[why]) : undefined; c.need.hidden = !need;
+      const first = !!why?.startsWith('Needs'); c.need.textContent = first ? why!.slice(6) : need ?? ''; c.root.classList.toggle('shut', first); // A lock and the building that opens it.
+      if (first) c.root.setAttribute('aria-label', `${BUILDINGS[c.id]?.name ?? UNITS[c.id]?.name ?? 'Upgrade'}, ${why!.toLowerCase()}`); else c.root.removeAttribute('aria-label'); c.root.querySelector<HTMLElement>('.cost')!.hidden = !!need;
+      c.root.querySelector('.cost .c')?.classList.toggle('short', short[0]); c.root.querySelector('.cost .q')?.classList.toggle('short', short[1]);
       c.root.classList.toggle('answer', !!foe); c.foe.hidden = !foe; if (foe) { c.foe.src = icon(foe.id, true, alt); c.foe.alt = `Good against ${foe.name}`; }
       if (c.again) { c.again.hidden = !on && !!why?.startsWith('Needs'); c.again.classList.toggle('on', on); c.again.setAttribute('aria-pressed', String(on)); }
     }
-    this.squads.forEach((s, i) => { const n = s.filter(id => w.byId.has(id)).length; set(this.squadBtns[i].querySelector('span')!, n ? String(n) : '+'); this.squadBtns[i].classList.toggle('set', n > 0); });
+    if (!this.ui.about.hidden) this.about(true);
+    // An empty squad only shows up when there is a new group to put in it.
+    const sizes = this.squads.map(s => s.filter(id => w.byId.has(id)).length), group = this.picked(), spare = group.some(v => v.def.role !== 'worker') && !this.squads.some((s, i) => sizes[i] === group.length && group.every(v => s.includes(v.id))) ? sizes.indexOf(0) : -1;
+    sizes.forEach((n, i) => { const b = this.squadBtns[i]; set(b.querySelector('b')!, n ? String(i + 1) : '+'); set(b.querySelector('span')!, n ? String(n) : 'Save'); b.classList.toggle('set', n > 0); b.classList.toggle('gone', !n && i !== spare); b.setAttribute('aria-label', n ? `Squad ${i + 1}, ${n} units` : `Save as squad ${i + 1}`); });
     const placing = !!this.view.ghost;
     u.ghost.hidden = !placing; u.dock.hidden = u.menu.hidden = placing;
     // Army controls appear once there is an army, and orders once something is selected.
@@ -472,16 +524,17 @@ export class Game {
     const s = this.ui.sel, us = this.picked(), b = this.pickedBuilding(), w = this.world;
     const kinds = new Map<UnitDef, number[]>();
     for (const v of us) { const a = kinds.get(v.def); if (a) a.push(v.id); else kinds.set(v.def, [v.id]); }
-    const key = b ? `b${b.id}|${b.done}|${b.queue.map(q => q.id)}|${Math.round((b.hp / b.def.hp) * 20)}` : [...kinds].map(([d, a]) => d.id + a.length).join();
+    const makes = !!b?.done && ['core', 'hall', 'forge'].includes(b.def.role) && this.open !== 'train', key = b ? `b${b.id}|${b.done}|${makes}|${b.queue.map(q => q.id)}|${Math.round((b.hp / b.def.hp) * 20)}` : [...kinds].map(([d, a]) => d.id + a.length).join();
     // With a drawer open, a selected army steps aside so the battlefield stays in view.
     s.hidden = !key || (!b && !!this.open); if (key === this.selKey) return;
     this.selKey = key; s.replaceChildren();
     if (!key) return;
     if (b) {
-      s.append(el('b', {}, b.def.name), el('small', {}, b.done ? `${Math.round((b.hp / b.def.hp) * 100)}%` : 'Building'));
+      s.append(el('img', { src: icon(b.def.id), alt: '' }), el('b', {}, b.def.name), el('small', {}, !b.done ? 'Under construction' : b.hp < b.def.hp ? `Health ${Math.ceil((b.hp / b.def.hp) * 100)}%` : ''));
       for (const q of b.queue) s.append(q.id === UPGRADE.id ? glyph('up') : el('img', { src: icon(q.id), alt: UNITS[q.id].name }));
       if (b.queue.length || !b.done) { const c = el('button', { type: 'button', class: 'txt' }, b.done ? 'Undo last' : 'Cancel'); press(c, () => { const n = w.teams[ME].repeat.length; if (this.do({ t: 'cancel', building: b.id }) && w.teams[ME].repeat.length < n) this.toast('Repeat off'); }); s.append(c); }
-      else if (b.done && b.def.pop) s.append(el('small', {}, 'Tap the ground to set a rally point'));
+      else if (b.done && b.def.pop) s.append(el('small', { class: 'hint' }, 'Tap the ground to choose where new units gather'));
+      if (makes) { const c = el('button', { type: 'button', class: 'txt' }, 'Train'); press(c, () => { this.setTab('train'); play('tap'); }); s.append(c); }
     } else for (const [d, ids] of kinds) {
       // Tapping a type narrows the selection to it.
       const c = el('button', { type: 'button', class: 'kind', 'aria-label': `${ids.length} ${d.name}` }, el('img', { src: icon(d.id), alt: '' }), el('b', {}, String(ids.length)));
@@ -501,7 +554,7 @@ export class Game {
       [`Build a ${nm('tap')} on the blue well beside your base to draw ichor.`, () => n('tap')],
       ['Open Train and queue some fighters. Cards with a green edge beat what the enemy has shown. Repeat keeps a unit coming.', () => this.army().length >= 4],
       ['Drag from Army to a spot on the ground or the minimap to send everyone. Tapping Army, then the ground, works too.', () => this.army().some(v => v.order.t === 'move' && this.view.selected.has(v.id))],
-      ['Hold one finger still, then drag, to box-select. Save groups with 1, 2 and 3. Good luck.', () => false],
+      ['Hold one finger still, then drag, to box-select. Tap Save to keep a group as a squad. Good luck.', () => false],
     ];
   }
   private tipAt = 0;
@@ -528,6 +581,6 @@ export class Game {
     const k = e.key.toLowerCase(); if (this.ended) { if (k === 'escape' || k === 'enter' || k === ' ') this.skip(); return; }
     if ('123'.includes(k)) { if (e.shiftKey) this.setSquad(+k - 1); else this.squad(+k - 1); }
     else if (k === 'a') this.charge(); else if (k === 'r') this.retreat(); else if (k === 'h') this.home(); else if (k === 'e') this.select(this.army().map(u => u.id));
-    else if (k === 'escape') { if (this.view.ghost) { this.view.ghost = null; this.updateHud(); } else if (this.view.selected.size) this.select([]); else this.setPaused(!this.paused); }
+    else if (k === 'escape') { if (!this.ui.guide.hidden) this.read(false); else if (this.view.ghost) { this.view.ghost = null; this.updateHud(); } else if (this.view.selected.size) this.select([]); else this.setPaused(!this.paused); }
   }
 }

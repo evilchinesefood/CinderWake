@@ -10,7 +10,7 @@ function offline(): Plugin {
   return {
     name: 'offline', apply: 'build',
     generateBundle(_, bundle) {
-      const files = ['./', ...Object.keys(bundle).filter(f => f !== 'index.html'), ...readdirSync('public')];
+      const files = ['./', ...Object.keys(bundle).filter(f => f !== 'index.html'), ...readdirSync('public').filter(f => !f.endsWith('.png'))];
       const hash = createHash('sha1');
       for (const f of Object.values(bundle)) hash.update('code' in f ? f.code : f.source);
       const v = hash.digest('hex').slice(0, 10);

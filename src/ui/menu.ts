@@ -5,22 +5,15 @@ import { MAPS, buildMap } from '../sim/map.ts';
 import { WILD, biomeOf } from '../render/biome.ts';
 import { Diorama } from '../render/diorama.ts';
 import { icon, stage } from '../render/stage.ts';
-import type { Gfx } from '../render/stage.ts';
-import { play, setSound, unlock } from './audio.ts';
+import { play, unlock } from './audio.ts';
 import { el, glyph, store } from './dom.ts';
-import { fullScreen } from './screen.ts';
+import { guide } from './guide.ts';
+import mark from './mark.svg';
+import { full, install } from './screen.ts';
+import { button, choice, flipSound, save, settingRows } from './settings.ts';
 import type { MatchResult, MatchSetup } from './game.ts';
 
-export interface Choice { mine: FactionId; theirs: FactionId | 'any'; level: Level; map: string; storm: boolean; sound: boolean; gfx: Gfx; shake: boolean }
-export const choice: Choice = { mine: 'compact', theirs: 'any', level: 'easy', map: MAPS[0].id, storm: false, sound: true, gfx: 'auto', shake: !matchMedia('(prefers-reduced-motion: reduce)').matches, ...store.get<Partial<Choice>>('choice', {}) };
-if (!FACTIONS[choice.mine]) choice.mine = 'compact';
-if (!MAPS.some(m => m.id === choice.map)) choice.map = MAPS[0].id;
-setSound(choice.sound);
-const save = () => store.set('choice', choice);
 const LEVEL_TEXT: Record<Level, string> = { easy: 'Slow to build and slow to attack', normal: 'Expands, counters and retreats', hard: 'Fast, greedy and rarely idle' };
-
-/** On or off, for the home screen and the pause panel. */
-export const shakeButton = () => { const b = button(`Shake ${choice.shake ? 'on' : 'off'}`, () => { choice.shake = !choice.shake; save(); stage().shake = choice.shake; b.textContent = `Shake ${choice.shake ? 'on' : 'off'}`; }); return b; };
 
 /** Painted horizon, for browsers that cannot draw the live scene. */
 function backdrop(): [HTMLCanvasElement, () => void] {
@@ -63,15 +56,13 @@ function backdrop(): [HTMLCanvasElement, () => void] {
   return [cv, () => { cancelAnimationFrame(raf); ro.disconnect(); }];
 }
 
-const button = (label: string, fn: () => void, cls = '') => el('button', { type: 'button', class: cls, onclick: () => { unlock(); play('tap'); fn(); } }, label);
-
-export function showMenu(host: HTMLElement, start: (s: MatchSetup) => void, page: 'home' | 'setup' = 'home') {
+export function showMenu(host: HTMLElement, start: (s: MatchSetup) => void, page: 'home' | 'setup' | 'help' = 'home') {
   const body = el('div', { class: 'screen' }), root = el('div', { class: 'menu' }, body); let scene: Diorama | null = null, stop = () => {}, gone = false, solo: string | null = null, rest = false;
   const close = () => { gone = true; scene?.dispose(); stop(); root.remove(); };
   // The words come first. The scene fades in behind them once it is ready.
   requestAnimationFrame(() => setTimeout(() => {
     if (gone) return;
-    try { prepareGraphics(); scene = new Diorama(root, choice.mine, choice.map, choice.storm); sync(); }
+    try { prepareGraphics(); scene = new Diorama(root, choice.mine, choice.map, choice.storm); sync(); ready = true; for (const f of late) f(); }
     catch (e) { console.warn('No live scene:', e); const [cv, end] = backdrop(); stop = end; root.prepend(cv); }
   }, 30));
   const sync = () => { if (!scene) return; scene.asleep = rest; if (!rest) scene.show(solo); };
@@ -79,14 +70,36 @@ export function showMenu(host: HTMLElement, start: (s: MatchSetup) => void, page
   const behind = (unit: string | null, sleep = false) => { solo = unit; rest = sleep; sync(); };
   const go = (fn: () => HTMLElement[]) => { body.replaceChildren(...fn()); body.scrollTop = 0; };
 
+  /** Portraits need the 3D models, so on the first visit they arrive with the scene, after the words. */
+  let ready = false; const late: (() => void)[] = [];
+  const portrait = (id: string, foe = false) => { const i = el('img', { alt: '', hidden: true }), put = () => { i.src = icon(id, foe); i.hidden = false; }; if (ready) put(); else late.push(put); return i; };
+
   const home = () => {
     body.className = 'screen home'; scene?.set(choice.mine, choice.map, choice.storm); behind(null);
-    const sound = button(`Sound ${choice.sound ? 'on' : 'off'}`, () => { choice.sound = !choice.sound; setSound(choice.sound); save(); sound.textContent = `Sound ${choice.sound ? 'on' : 'off'}`; });
-    const gfx = button(`Graphics ${choice.gfx}`, () => { choice.gfx = choice.gfx === 'auto' ? 'high' : choice.gfx === 'high' ? 'light' : 'auto'; save(); if (scene) { stage().mode = choice.gfx; scene.size(); } gfx.textContent = `Graphics ${choice.gfx}`; });
-    return [el('h1', {}, 'Cinderwake'), el('p', { class: 'lead' }, 'Three factions fight over what still burns. Build fast, scout, and break the enemy core.'),
-      el('nav', {}, button('Play', () => go(setup), 'primary'), button('How to play', () => go(help)), button('Factions', () => go(factions)), sound, gfx, shakeButton(), ...fullScreen())];
+    const round = (g: () => string, label: () => string, fn: () => void | Promise<void>) => {
+      const say = () => { b.replaceChildren(glyph(g())); b.setAttribute('aria-label', label()); b.title = label(); };
+      const b = el('button', { type: 'button', class: 'round', onclick: async () => { unlock(); await fn(); say(); play('tap'); } }); say(); return { b, say };
+    };
+    const help = el('p', { class: 'fullhelp', role: 'status', hidden: true }), tell = (why: string | null) => { help.textContent = why ?? ''; help.hidden = !why; };
+    const sound = round(() => (choice.sound ? 'sound' : 'mute'), () => (choice.sound ? 'Turn sound off' : 'Turn sound on'), flipSound);
+    const wide = round(() => (full.on() ? 'shrink' : 'grow'), () => (full.on() ? 'Exit full screen' : 'Full screen'), async () => tell(await full.toggle())); full.watch(wide.b, wide.say);
+    const link = (g: string, label: string, fn: () => void) => { const b = button('', fn); b.append(glyph(g), el('span', {}, label)); return b; };
+    const add = link('phone', 'Add to phone', async () => tell(await install.ask())), offer = () => { add.hidden = !install.ready(); }; offer(); install.changed(offer);
+    const begin = button('', () => { close(); start(resolve()); }, 'primary play'); begin.append(glyph('play'), el('span', {}, 'Play'));
+    const front = (id: FactionId) => unitsOf(id).find(u => u.role === 'front')!.id, map = MAPS.find(m => m.id === choice.map)!;
+    const match = button('', () => go(setup), 'match'); match.setAttribute('aria-label', 'Change match');
+    match.append(el('span', { class: 'duel' }, portrait(front(choice.mine)), choice.theirs === 'any' ? glyph('any') : portrait(front(choice.theirs), true)),
+      el('span', { class: 'what' }, el('b', {}, `${FACTIONS[choice.mine].name} against ${choice.theirs === 'any' ? 'anyone' : FACTIONS[choice.theirs].name.replace('The', 'the')}`),
+        el('small', {}, `${{ easy: 'Easy', normal: 'Normal', hard: 'Hard' }[choice.level]}, ${map.name}${choice.storm ? `, ${WILD[map.id].name.toLowerCase()}` : ''}`)), el('span', { class: 'change' }, 'Change'));
+    return [el('div', { class: 'corner' }, sound.b, ...(full.needed() ? [wide.b] : []), round(() => 'gear', () => 'Settings', () => go(settings)).b),
+      el('div', { class: 'name' }, el('img', { src: mark, alt: '' }), el('h1', {}, 'Cinderwake')), el('p', { class: 'lead' }, 'Build a base, raise an army and break the enemy core.'),
+      el('div', { class: 'begin' }, begin, match), el('nav', {}, link('help', 'How to play', () => go(helpPage)), link('army', 'Factions', () => go(factions)), add), help];
   };
-  const head = (t: string, extra?: HTMLElement) => el('header', {}, el('button', { type: 'button', class: 'round', 'aria-label': 'Back', onclick: () => { play('tap'); go(home); } }, glyph('back')), el('h2', {}, t), extra);
+  const settings = () => {
+    body.className = 'screen text options'; behind(null, true);
+    return [head('Settings'), el('div', { class: 'sets' }, ...settingRows(() => scene?.size(), { get: () => !store.get('tipsDone', false), set: v => store.set('tipsDone', !v) }))];
+  };
+  function head(t: string, extra?: HTMLElement) { return el('header', {}, el('button', { type: 'button', class: 'round', 'aria-label': 'Back', onclick: () => { play('tap'); go(home); } }, glyph('back')), el('h2', {}, t), extra); }
 
   const setup = () => {
     body.className = 'screen setup'; behind(null);
@@ -111,26 +124,7 @@ export function showMenu(host: HTMLElement, start: (s: MatchSetup) => void, page
     draw();
     return [head('New match', button('Start match', () => { close(); start(resolve()); }, 'primary go')), pick, opts];
   };
-  const help = () => {
-    body.className = 'screen text'; behind(null, true);
-    const rows: [string, string][] = [
-      ['Look', 'Drag with one finger to move the view. Pinch to zoom. Tap the minimap to jump.'],
-      ['Select', 'Tap a unit. Double-tap to take every unit of that type on screen. Hold still, then drag, to box-select.'],
-      ['Advance', 'Tap the ground. Units fight anything they meet on the way.'],
-      ['Run', 'Double-tap the ground. Units keep moving and do not stop to fight.'],
-      ['Focus', 'Tap an enemy to attack it first.'],
-      ['Drag', 'Drag from Army or a squad number to send that group. Let go on the ground, an enemy or the minimap. Bring your finger back to the buttons to cancel.'],
-      ['Squads', 'With units selected, tap an empty 1, 2 or 3 to save them. Hold a number to replace that squad.'],
-      ['Train', 'Orders go to the building with the shortest queue. If they are level, the one closest to a rally point goes first. Tap a building, then the ground, to set its rally point.'],
-      ['Repeat', 'Tap Repeat above a unit and your buildings keep making it until you tap it again. Workers pause once every nearby cinder patch has two.'],
-      ['Counters', 'A green edge on a Train card means that unit beats what the enemy has shown you. Frontline beats raiders. Raiders beat ranged and siege. Ranged beats frontline and flyers. Siege beats frontline and buildings. Flyers beat siege and frontline.'],
-      ['Economy', 'Workers gather cinder on their own. Ichor comes from wells. Build a second core at another field to grow faster.'],
-      ['Upgrades', 'Each upgrade makes every fighter stronger, and you can see it: more armor first, then lit crests.'],
-      ['Win', 'Destroy every enemy core before you lose yours.'],
-    ];
-    return [head('How to play'), el('dl', {}, ...rows.flatMap(([a, b]) => [el('dt', {}, a), el('dd', {}, b)])),
-      button('Show in-match tips again', () => { store.set('tipsDone', false); go(home); })];
-  };
+  const helpPage = () => { body.className = 'screen text guide'; behind(null, true); return [head('How to play'), ...guide(choice.mine)]; };
   let shown: FactionId = choice.mine;
   const factions = () => {
     body.className = 'screen lore'; let unit = unitsOf(shown).find(u => u.role === 'front')!.id;
@@ -146,7 +140,7 @@ export function showMenu(host: HTMLElement, start: (s: MatchSetup) => void, page
     scene?.set(shown, choice.map, choice.storm); draw();
     return [head('Factions'), tabs, info, units];
   };
-  host.append(root); go(page === 'setup' ? setup : home);
+  host.append(root); go(page === 'setup' ? setup : page === 'help' ? helpPage : home);
 }
 /** Throws when the browser has no 3D graphics, so call it where that can be explained. */
 export function prepareGraphics() { const s = stage(); s.mode = choice.gfx; s.shake = choice.shake; }
@@ -168,7 +162,7 @@ export function showResult(host: HTMLElement, r: MatchResult, again: () => void,
   const root = el('div', { class: `veil end ${r.won ? 'won' : 'lost'}` }, el('div', { class: 'panel' }, el('h2', {}, r.won ? 'Victory' : 'Defeat'),
     el('p', {}, `${r.won ? 'Their core is ash.' : 'Your core went dark.'} The match lasted ${Math.floor(r.time / 60)} min ${Math.floor(r.time % 60)} s.`),
     el('dl', {}, ...rows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v.toLocaleString())])),
-    button('Play again', () => { root.remove(); again(); }, 'primary'), button('Change setup', () => { root.remove(); menu(); })));
+    button('Play again', () => { root.remove(); again(); }, 'primary'), button('Change match', () => { root.remove(); menu(); })));
   // A second tap meant to skip the ending must not press a button here.
   root.inert = true; setTimeout(() => { root.inert = false; }, 500);
   host.append(root);

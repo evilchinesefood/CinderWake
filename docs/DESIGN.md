@@ -39,6 +39,20 @@ The Train cards apply this table to what you have scouted. Up to two cards get a
 - **Repeat.** Every building that can make the unit keeps making it. With several units on repeat they take turns. Repeat waits for cinder and for room under the army cap, skips a unit that lacks ichor, and pauses workers once every nearby cinder patch has two. The computer opponent does not use it.
 - **Drag to send.** Dragging from Army or a squad number sends that group to the ground, an enemy or a spot on the minimap. Going back to the buttons cancels.
 
+- **Save a squad.** With a new group selected, one Save button appears. After that the slot shows its number and how many units are left. Holding a number replaces the squad.
+
+## Saying what things mean
+
+- **Play starts at once.** The card beside it shows the match it will start, with the last choices. Change opens the full setup.
+- **Locked cards.** A card that cannot be used yet shows a lock and the building it needs. Tapping it opens Build and marks that building.
+- **Prices.** Cinder is an orange shard and ichor a blue drop everywhere. The part of a price you cannot pay is red, and a refused order shakes the number that is too low.
+- **Progress.** A bar along the bottom of a card shows how far the next unit or building is.
+- **Resources.** Tapping the numbers at the top says what each one is for and how to get more.
+- **How to play.** Pictures for every gesture, and what beats what in the player's own units. It opens from the home screen and from the pause panel.
+- **Settings.** The same switches on the home screen and in the pause panel. Leaving a match takes a second tap.
+
+The interface must leave at least 85% of the screen to the battlefield with no drawer open, and the smoke test checks it.
+
 ## Economy
 
 Cinder is gathered by workers automatically. Ichor comes from a tap building on a well and needs no workers. Cores, halls and forges raise the army cap, so there is no separate supply building. Losing your last core loses the match.
@@ -46,7 +60,7 @@ Cinder is gathered by workers automatically. Ichor comes from a tap building on 
 ## Technical choices
 
 - **No game engine.** three.js draws the battlefield and everything else is ours. Models, textures, icons and effects are all generated in code, so there are no art files to download.
-- **Built for phones.** All units share one material and each model is drawn in a single call however many copies are on screen. Three quality levels exist: the game starts high and steps down by itself if frames run late, or the player can pick one on the home screen.
+- **Built for phones.** All units share one material and each model is drawn in a single call however many copies are on screen. Three quality levels exist: the game starts high and steps down by itself if frames run late, or the player can pick one in Settings.
 - **The simulation is separate and repeatable.** Fixed 20 steps a second, seeded randomness, and every action is a plain command. That allows headless tests, AI against AI balance runs, and online play later by exchanging commands.
 - **Flow-field pathing.** One path calculation serves every unit going to the same place.
 
@@ -62,7 +76,8 @@ Cinder is gathered by workers automatically. Ichor comes from a tap building on 
 - **Weather.** Embers, dust or drizzle, low mist, slow cloud shadows and heat shimmer. Mist, cloud shadows and shimmer are skipped on the light setting.
 - **Rough weather.** Each map has a second version, picked under the map: an eruption, a dust storm or a night downpour. It changes light, ground, sky, air and sound, never the rules. Lightning is soft and at least nine seconds apart, and is off for people whose device asks for less motion.
 - **Menus.** The home screen is a live camp of the faction and map you picked last. A device too slow for it gets a still picture. Browsers without 3D get a painted one.
-- **Shake.** Big blasts shake the view a little. It can be turned off on the home screen or the pause panel, and starts off for people whose device asks for less motion.
+- **App icon.** A burning cinder shard in front of the eclipse. `scripts/icons.mjs` draws one picture and cuts every size from it: a full square for iPhone, a rounded one for desktop, one with a safe margin for Android shapes, a flat one for tinted icons, and a small mark for the browser tab and the home screen.
+- **Shake.** Big blasts shake the view a little. It can be turned off in Settings, and starts off for people whose device asks for less motion.
 
 ## Art direction samples
 
