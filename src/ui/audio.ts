@@ -1,4 +1,8 @@
 /** All sound is synthesized, so there are no audio files to download. */
+import type { Storm } from '../render/biome.ts';
+import type { FactionId } from '../sim/data.ts';
+import { Score } from './music.ts';
+
 type Name = 'tap' | 'order' | 'deny' | 'trained' | 'built' | 'alert' | 'shot' | 'blast' | 'death' | 'win' | 'lose' | 'upgrade' | 'fall' | 'thunder' | 'rumble';
 let ctx: AudioContext | null = null, master: GainNode, noise: AudioBuffer, drone: GainNode | null = null, bed: { g: GainNode; s: AudioBufferSourceNode } | null = null;
 let on = true;
@@ -14,9 +18,26 @@ export function unlock() {
       const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     }
     if (ctx.state !== 'running') void ctx.resume().catch(() => {});
+    tune();
   } catch { ctx = null; }
 }
-export function setSound(v: boolean) { on = v; if (ctx) master.gain.setTargetAtTime(v ? 0.5 : 0, ctx.currentTime, 0.05); }
+export function setSound(v: boolean) { on = v; if (ctx) master.gain.setTargetAtTime(v ? 0.5 : 0, ctx.currentTime, 0.05); tune(); }
+
+// ---------------------------------------------------------------- music
+
+let score: Score | null = null, songs = true, part: FactionId | null = null, timer = 0;
+/** Starts or stops the score so that it matches what was asked for. */
+function tune() {
+  const want = !!ctx && on && songs && part !== null;
+  if (want && !score) { const s = (score = new Score(ctx!, master, noise, part!)); s.plan(ctx!.currentTime + 0.6); timer = window.setInterval(() => s.plan(ctx!.currentTime + 0.6), 120); }
+  else if (!want && score) { clearInterval(timer); score.end(); score = null; }
+  if (score && part) score.voice = part;
+}
+export function setMusic(v: boolean) { songs = v; tune(); }
+/** Asks for music led by this faction's instrument, or for none. */
+export function music(f: FactionId | null) { part = f; if (score) score.want = 0; tune(); }
+/** How hard the fighting is, 0 to 1. Drives how much of the score plays. */
+export function heat(v: number) { if (score) score.want = v > 0.42 ? 2 : v > 0.1 ? 1 : 0; }
 export function suspend(v: boolean) { if (ctx) void (v ? ctx.suspend() : ctx.resume()).catch(() => {}); }
 
 function tone(f0: number, f1: number, len: number, vol: number, type: OscillatorType = 'sine', at = 0) {
@@ -54,10 +75,10 @@ export function play(n: Name, vol = 1) {
     case 'lose': [220, 196, 165, 110].forEach((f, i) => tone(f, f * 0.97, 0.9, 0.14, 'triangle', i * 0.22)); break;
   }
 }
-/** Weather: which part of the noise you hear, and how loud. Fire rumbles, sand hisses past, rain patters. */
-const WEATHER: Record<1 | 2 | 3, [BiquadFilterType, number, number]> = { 1: ['lowpass', 85, 0.3], 2: ['bandpass', 420, 0.075], 3: ['highpass', 1500, 0.028] };
+/** Weather: which part of the noise you hear, and how loud. Fire rumbles, wind hisses past, rain patters, spores only stir the air. */
+const WEATHER: Record<Storm, [BiquadFilterType, number, number]> = { 4: ['bandpass', 190, 0.1], 1: ['lowpass', 85, 0.3], 2: ['bandpass', 420, 0.075], 3: ['highpass', 1500, 0.028] };
 /** Low background hum during a match, with the weather over it. */
-export function ambience(v: boolean, storm?: 1 | 2 | 3) {
+export function ambience(v: boolean, storm?: Storm) {
   if (!ctx) return;
   if (bed) { bed.g.gain.setTargetAtTime(0, ctx.currentTime, 0.4); bed.s.stop(ctx.currentTime + 2); bed = null; }
   if (v && storm) {

@@ -49,35 +49,55 @@ The Train cards apply this table to what you have scouted. Up to two cards get a
 - **Progress.** A bar along the bottom of a card shows how far the next unit or building is.
 - **Resources.** Tapping the numbers at the top says what each one is for and how to get more.
 - **How to play.** Pictures for every gesture, and what beats what in the player's own units. It opens from the home screen and from the pause panel.
-- **Settings.** The same switches on the home screen and in the pause panel. Leaving a match takes a second tap.
+- **Settings.** The same switches on the home screen and in the pause panel. Leaving a match saves it, so it takes one tap. If the phone refuses to store it, leaving asks first.
+
+## Coming back
+
+- **Resume.** The whole match is written down every ten seconds, on pause, and when the page is hidden or closed (`src/ui/keep.ts`, about 40 KB). The home screen then offers Resume first. Starting a new match asks before dropping it. A save the current version cannot read is thrown away, never half opened.
+- **Record.** Wins by faction, fastest wins, the last few matches and twelve medals (`src/ui/record.ts`). A match counts once, when it ends. New medals show on the result screen. Nothing leaves the phone.
 
 The interface must leave at least 85% of the screen to the battlefield with no drawer open, and the smoke test checks it.
 
 ## Economy
 
-Cinder is gathered by workers automatically. Ichor comes from a tap building on a well and needs no workers. Cores, halls and forges raise the army cap, so there is no separate supply building. Losing your last core loses the match.
+Cinder is gathered by workers automatically. Ichor comes from a tap building on a well and needs no workers. Cores, halls and forges raise the army cap, so there is no separate supply building. Losing your last core loses the match. A core with no cinder left in reach sifts 2 a second from the ash, so a drained map can still be won.
 
 ## Technical choices
 
 - **No game engine.** three.js draws the battlefield and everything else is ours. Models, textures, icons and effects are all generated in code, so there are no art files to download.
 - **Built for phones.** All units share one material and each model is drawn in a single call however many copies are on screen. Three quality levels exist: the game starts high and steps down by itself if frames run late, or the player can pick one in Settings.
-- **The simulation is separate and repeatable.** Fixed 20 steps a second, seeded randomness, and every action is a plain command. That allows headless tests, AI against AI balance runs, and online play later by exchanging commands.
+- **The simulation is separate and repeatable.** Fixed 20 steps a second, seeded randomness, and every action is a plain command. That allows headless tests, AI against AI balance runs, and an exact copy of a match that can be put away and opened again.
 - **Flow-field pathing.** One path calculation serves every unit going to the same place.
 
 ## How it looks
 
 - **Reading a fight.** Units are lit more than the ground, with a bright edge from behind. Paint on the armor itself is blue for you and red for the enemy, whatever the faction. Rings only back that up.
-- **Three places.** `src/render/biome.ts` gives each map its ground, light, air and scenery. The Throat is black rock over live fire, Ossuary Flats is pale silt and giant ribs, and The Sump is rust and standing water. Big scenery stands only where nobody can walk.
+- **Six places.** `src/render/biome.ts` gives each map its ground, light, air and scenery. The Throat is black rock over live fire, Ossuary Flats is pale silt and giant ribs, The Sump is rust and standing water, Pale Hollow is living ground under giant fungi, Whitefall is snow over blue ice, and Breaker Yards is torn ship deck in red dust. Big scenery stands only where nobody can walk.
 - **Damage and wreckage.** Units leave burnt bodies and pieces that bounce and settle. Buildings char, buckle and burn as they lose health, then collapse in stages. All of it is only drawing: the match rules never see it.
 - **Marks of battle.** Tracks, footprints, burns and craters are stamped into one texture over the whole map (`src/render/prints.ts`), so they last all match and cost nothing once made. Enemies leave tracks only where you can see them.
 - **Upgrades.** Fighters wear their level: extra plates and longer guns first, then lit crests and more parts. Workers do not change.
 - **The ending.** The view flies to the last core, slows down while it collapses, and the losing side goes dark from the middle outward. A tap skips it. People whose device asks for less motion get a cut instead of the flight.
 - **Bases.** Compact ground is plated, Choir ground is laid with carved stone, Bloom ground is mire. Cranes run and lamps brighten while a building works, and its door opens when a unit comes out.
 - **Weather.** Embers, dust or drizzle, low mist, slow cloud shadows and heat shimmer. Mist, cloud shadows and shimmer are skipped on the light setting.
-- **Rough weather.** Each map has a second version, picked under the map: an eruption, a dust storm or a night downpour. It changes light, ground, sky, air and sound, never the rules. Lightning is soft and at least nine seconds apart, and is off for people whose device asks for less motion.
+- **Rough weather.** Each map has a second version, picked under the map: an eruption, a dust storm, a night downpour, a spore bloom, a blizzard or a rust storm. It changes light, ground, sky, air and sound, never the rules. Lightning is soft and at least nine seconds apart, and is off for people whose device asks for less motion.
 - **Menus.** The home screen is a live camp of the faction and map you picked last. A device too slow for it gets a still picture. Browsers without 3D get a painted one.
 - **App icon.** A burning cinder shard in front of the eclipse. `scripts/icons.mjs` draws one picture and cuts every size from it: a full square for iPhone, a rounded one for desktop, one with a safe margin for Android shapes, a flat one for tinted icons, and a small mark for the browser tab and the home screen.
 - **Shake.** Big blasts shake the view a little. It can be turned off in Settings, and starts off for people whose device asks for less motion.
+
+## Maps
+
+| Map | Size | Plays like |
+| --- | --- | --- |
+| The Throat | Medium | Two wide lanes, good first map |
+| Ossuary Flats | Medium | Open ground |
+| The Sump | Medium | Broken up by water and wreckage |
+| Pale Hollow | Small | Close quarters, early fights |
+| Whitefall | Medium | A broken ridge with gaps to hold |
+| Breaker Yards | Large | Five cinder fields a side, longer matches |
+
+## Music
+
+Written while you play (`src/ui/music.ts`), so there is nothing to download. It has three levels: calm while you build, tense when enemies are close, and full once shots are traded. Changes land on a beat and it cools down a few seconds after the last shot. Each faction leads with its own voice. It has its own switch in Settings.
 
 ## Art direction samples
 
@@ -99,7 +119,4 @@ Second round, reworking sample 1 with a closer, lower camera:
 ## Roadmap
 
 1. Playtest on real phones, then adjust controls and Easy difficulty
-2. Unit abilities, one per faction to start
-3. More maps, and a short campaign
-4. App Store build through Capacitor (needs a Mac with Xcode and an Apple developer account)
-5. Online 1v1
+2. App Store build through Capacitor (needs a Mac with Xcode and an Apple developer account)

@@ -27,6 +27,8 @@ export class Camera {
     this.goal = null; this.x = x; this.y = y + this.shift(); this.clamp();
   }
   stop() { this.goal = null; }
+  /** The spot `look` would need to bring this view back. */
+  spot(): [number, number] { return [this.x, this.y - this.shift()]; }
   pan(dx: number, dy: number) { this.stop(); this.x -= dx / this.zoom; this.y -= dy / (this.zoom * S); this.clamp(); }
   step(dt: number) {
     if (!this.goal) return;

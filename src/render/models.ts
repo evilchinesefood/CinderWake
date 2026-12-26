@@ -352,6 +352,33 @@ export function kit(m: (name: string) => THREE.Material | undefined, q = 1) {
       for (let i = 0; i < 4; i++) { const y = 0.2 + i * 0.52, w = 0.66 - i * 0.12; for (const s of [-1, 1]) { add(t, box(w, 0.04, 0.04, 0.01), 'steel', 0, y, s * w * 0.48); add(t, box(0.04, 0.04, w, 0.01), 'steel', s * w * 0.48, y, 0); } }
       add(t, box(1.1, 0.07, 0.07), 'steel', 0.2, 2.0, 0); add(t, sph(0.06, 8, 6), 'molten', 0.72, 2.08, 0); return g;
     },
+    /** Fungus the size of trees, lit from under the cap. */
+    caps(seed = 0) {
+      const g = G(); for (const [x, z, h, r] of [[0, 0, 2, 1.12], [0.95, 0.45, 1.25, 0.68], [-0.8, 0.6, 0.9, 0.52], [0.25, -0.9, 0.72, 0.4]]) {
+        const lean = 0.16 * Math.sin(seed * 2.1 + x * 5), tx = x + lean, k = r * (0.94 + 0.1 * Math.sin(seed + z * 7));
+        add(g, tube([[x, -0.1, z], [x + lean * 0.2, h * 0.5, z + 0.04], [tx, h, z]], 0.1 + r * 0.1, 10), 'stalk');
+        add(g, lathe([[0, 0.42], [0.42, 0.36], [0.8, 0.17], [1, -0.05], [0.93, -0.09], [0.6, 0.03], [0, 0.06]].map(([a, b]) => [a * k, b * k]), 22), 'cap', tx, h, z, lean * 0.5, 0, -lean); add(g, cyl(k * 0.7, k * 0.5, 0.03, 18), 'gill', tx, h - k * 0.07, z, lean * 0.5, 0, -lean);
+        for (let i = 0; i < 6; i++) { const b = i * 1.05 + seed + x, e = 0.3 + 0.28 * (i % 2); add(g, sph(k * (0.075 - 0.02 * (i % 2)), 8, 6), 'gill', tx + Math.cos(b) * k * e, h + k * (0.4 - e * e * 0.42), z + Math.sin(b) * k * e).scale.y = 0.45; }
+      } return g;
+    },
+    /** Leaning points of bare rock. */
+    spike(seed = 0) { const g = G(); for (const [x, z, h, r] of [[0, 0, 1.9, 0.42], [0.55, 0.25, 1.15, 0.3], [-0.45, 0.4, 0.85, 0.26], [0.1, -0.5, 0.7, 0.24]]) add(g, lathe([[r, -0.1], [r * 0.72, h * 0.3], [r * 0.45, h * 0.62], [0, h]], 6), 'rock', x, 0, z, z * 0.22, seed + x * 3, -x * 0.24 + 0.05); return g; },
+    /** Ice forced up into blades. */
+    shards(seed = 0) {
+      const g = G(); for (let i = 0; i < 7; i++) { const a = i * 2.4 + seed, d = i ? 0.2 + i * 0.09 : 0, h = i ? 1.35 - i * 0.12 + 0.2 * Math.sin(i * 4 + seed) : 1.75; add(g, lathe([[0, -0.1], [0.23, 0.05], [0.19, h * 0.72], [0, h]], 5), 'ice', Math.cos(a) * d, 0, Math.sin(a) * d, Math.sin(a) * (0.2 + i * 0.07), i, -Math.cos(a) * (0.2 + i * 0.07)); } return g;
+    },
+    /** A cutting crane, long out of work. */
+    gantry(seed = 0) {
+      const g = G(), t = G(); t.rotation.set(0.05, seed * 1.7, 0.07); g.add(t); for (const x of [-0.8, 0.8]) for (const z of [-0.42, 0.42]) add(t, box(0.1, 1.9, 0.1), 'rust', x, 0.85, z, z * 0.24, 0, x * -0.1);
+      for (const z of [-0.3, 0.3]) add(t, box(2.6, 0.13, 0.09), 'rust', 0.25, 1.82, z); for (let i = 0; i < 6; i++) add(t, box(0.06, 0.06, 0.6, 0.01), 'steel', -0.9 + i * 0.44, 1.82, 0); for (const x of [-0.8, 0.8]) add(t, box(0.06, 0.06, 0.8, 0.01), 'steel', x, 0.75, 0);
+      add(t, box(0.42, 0.3, 0.5), 'dark', 0.95, 1.68, 0); add(t, cyl(0.02, 0.02, 0.8, 6), 'steel', 0.95, 1.2, 0); add(t, tor(0.12, 0.035, 4.4, 14), 'steel', 0.95, 0.76, 0); add(t, sph(0.05, 8, 6), 'molten', -0.98, 1.95, 0.3); return g;
+    },
+    /** The bare frames of a hull, standing where it was opened. */
+    keel(seed = 0) {
+      const g = G(); add(g, box(3, 0.16, 0.22), 'rust', 0, 0.06, 0, 0, 0, 0.02);
+      for (let i = 0; i < 6; i++) { const x = -1.25 + i * 0.5, k = 1 - Math.abs(i - 2.5) * 0.09; for (const s of [-1, 1]) if ((i * 2 + seed + (s > 0 ? 1 : 0)) % 5) add(g, tube([[x, 0.08, 0.05 * s], [x, 0.18, 0.62 * s * k], [x, 0.8 * k, 0.86 * s * k], [x + 0.03, 1.45 * k, 0.78 * s * k]], 0.055, 12), i % 2 ? 'rust' : 'steel'); }
+      for (const s of [-1, 1]) add(g, slab([[-0.7, -0.05], [0.55, -0.05], [0.5, 0.05], [-0.6, 0.05]], 0.5, 0.02), 'rust', 0.1 * s, 0.32, 0.78 * s, 0, 0, 0); return g;
+    },
     /** The bow of something that did not make it. */
     hulk(seed = 0) {
       const g = G(), t = G(); t.rotation.set(0.24, seed * 0.9, 0.2); g.add(t); add(t, slab([[1.6, 0], [0.7, -0.62], [-0.9, -0.7], [-0.7, -0.2], [-1.05, 0.1], [-0.75, 0.7], [0.7, 0.62]], 0.75, 0.06), 'rust', 0, 0, 0); add(t, slab([[0.7, 0], [0.2, -0.34], [-0.6, -0.36], [-0.6, 0.36], [0.2, 0.34]], 0.4, 0.05), 'dark', 0, 0.76, 0);

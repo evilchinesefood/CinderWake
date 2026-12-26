@@ -73,6 +73,7 @@ export const UPGRADE = {
   ], damage: 0.12, toughness: 0.08,
 };
 export const ECON = {
+  /** Cinder a second from a core that has no field left within `reach`, so nobody is ever stuck with nothing. */ sift: 2, reach: 11,
   carry: 5, mineTime: 2, tapPerSec: 0.8, startCinder: 200, startWorkers: 6, cancelRefund: 0.75, workerIdle: 4,
 };
 

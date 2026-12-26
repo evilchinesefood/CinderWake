@@ -12,7 +12,8 @@ const s = (color: string, metal: number, rough: number, wear: number, kind = 0, 
 const lamp = (color: string, k: number) => s('#000000', 0, 1, 0, 0, [color, k]), beacon = (color: string, k: number) => s('#000000', 0, 1, 0, WEAR.beacon, [color, k]);
 
 const COMMON: Record<string, Surface> = {
-  steel: s('#7f8691', 0.6, 0.4, 0.4), dark: s('#34373e', 0.35, 0.62, 0.35), black: s('#050509', 0.1, 0.9, 0), rock: s('#5a5458', 0, 0.85, 0.45), bone: s('#c9baa0', 0, 0.78, 0.4), rust: s('#8a5236', 0.25, 0.74, 0.7, WEAR.trim), slag: s('#1a1718', 0.1, 0.9, 0.5),
+  steel: s('#7f8691', 0.6, 0.4, 0.4), dark: s('#34373e', 0.35, 0.62, 0.35), black: s('#050509', 0.1, 0.9, 0), rock: s('#5a5458', 0, 0.85, 0.45), bone: s('#c9baa0', 0, 0.78, 0.4), rust: s('#8a5236', 0.25, 0.74, 0.7, WEAR.trim),
+  stalk: s('#a79f94', 0, 0.8, 0.4), cap: s('#b9a7a4', 0, 0.5, 0.4, 0, ['#2a5a48', 0.25]), gill: lamp('#4dffb0', 1.7), ice: s('#a9c2dc', 0.05, 0.16, 0.3, 0, ['#3a6a9a', 0.18], true), slag: s('#1a1718', 0.1, 0.9, 0.5),
   cinder: s('#d9652b', 0.1, 0.3, 0.3, 0, ['#ff5210', 0.2], true), crest: beacon('#ffffff', 1.15), ichor: lamp('#2f62ff', 1.7), ichorline: lamp('#9dbcff', 2.4), glow: lamp('#ffb765', 4), molten: lamp('#ff5a1c', 3.4),
 };
 const FACTION: Record<FactionId, Record<string, Surface>> = {

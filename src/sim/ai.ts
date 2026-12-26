@@ -15,11 +15,15 @@ const LEVELS: Record<Level, Tuning> = {
 };
 const MIX: Record<Role, number> = { worker: 0, front: 3, ranged: 3.2, raider: 1.3, siege: 1.3, flyer: 1.5 };
 
+export type SavedAI = ReturnType<AI['save']>;
+
 export class AI {
   world: World; team: Team; tune: Tuning; rng: Rng;
   private mode: 'gather' | 'attack' = 'gather';
   private push: number; private lastPush = 0; private want: string | null = null;
   private hunt: [number, number] | null = null; private broke = false;
+  /** Army it wants before attacking once the cinder has run out. Grows each time that fails. */
+  private last = 12;
   private spotted = new Map<number, { role: Role; pop: number }>();
   private bias: Record<string, number> = {};
 
@@ -28,6 +32,15 @@ export class AI {
     this.push = this.tune.firstPush + this.rng.range(-3, 4);
     // Each match leans toward a different army so games do not repeat.
     for (const r of Object.keys(MIX)) this.bias[r] = this.rng.range(0.6, 1.5);
+  }
+  /** What it is thinking, for a match that is put away and picked up later. */
+  save() {
+    const { mode, push, last, lastPush, want, hunt, broke, bias } = this;
+    return { mode, push, last, lastPush, want, hunt, broke, bias, rng: this.rng.s, spotted: [...this.spotted] };
+  }
+  static load(world: World, team: Team, level: Level, d: SavedAI): AI {
+    const a = new AI(world, team, level, 0), { rng, spotted, ...rest } = d;
+    Object.assign(a, rest); a.rng.s = rng; a.spotted = new Map(spotted); return a;
   }
   private get ts() { return this.world.teams[this.team]; }
 
@@ -73,7 +86,8 @@ export class AI {
       halls > 0 && !taps && freeWell && workers >= 8 && 'tap',
       w.has(this.team, 'hall') && !forge && taps > 0 && time > 60 && 'forge',
       forge > 0 && tight && (halls <= forge ? 'hall' : 'forge'),
-      time > this.tune.expandAt && this.mode === 'gather' && (cores.length < 2 || fields < 5) && 'core',
+      // The second core waits for a quiet moment. Running out of cinder does not.
+      time > this.tune.expandAt && (fields < 5 || (cores.length < 2 && this.mode === 'gather')) && 'core',
       forge > 0 && halls < this.tune.halls && halls <= forge + 1 && 'hall',
       freeWell && forge > 0 && 'tap',
       forge > 0 && count('turret') < this.tune.turrets && 'turret',
@@ -135,7 +149,7 @@ export class AI {
   private expansion(core: Building): [number, number] | null {
     const w = this.world;
     const open = w.nodes.filter(n => !w.buildings.some(b => b.def.role === 'core' && dist(b.x, b.y, n.x, n.y) < 12));
-    let seed: { x: number; y: number } | null = null, bd = 34;
+    let seed: { x: number; y: number } | null = null, bd = Math.max(34, w.map.w * 0.45);
     for (const n of open) { const d = dist(core.x, core.y, n.x, n.y); if (d < bd) { bd = d; seed = n; } }
     if (!seed) return null;
     const g = open.filter(n => dist(n.x, n.y, seed.x, seed.y) < 9);
@@ -177,6 +191,8 @@ export class AI {
   private army(mine: Building[], core: Building) {
     const w = this.world;
     const troops = w.units.filter(u => u.team === this.team && u.def.role !== 'worker');
+    // Broke and beaten, it regroups instead of sending the next few in one by one.
+    if (this.broke && this.mode === 'attack' && troops.length < 3) { this.mode = 'gather'; this.lastPush = w.tick; this.last = Math.min(40, this.last + 9); }
     if (!troops.length) return;
     const value = (us: Unit[]) => us.reduce((n, u) => n + (u.def.pop / u.def.batch) * (0.4 + 0.6 * (u.hp / u.def.hp)), 0);
     const foes = w.units.filter(u => u.team !== this.team && u.def.role !== 'worker' && w.canSee(this.team, u));
@@ -193,9 +209,10 @@ export class AI {
     if (this.mode === 'gather') {
       const ids = troops.filter(u => u.order.t === 'idle' && dist(u.x, u.y, home[0], home[1]) > 5).map(u => u.id);
       if (ids.length) w.issue(this.team, { t: 'move', ids, x: home[0], y: home[1], run: false });
-      const full = w.pop(this.team) > 70 || this.broke;
       const rested = w.tick - this.lastPush > this.tune.wait * TICK && w.tick > this.tune.pushAfter * TICK;
       const near = troops.filter(u => dist(u.x, u.y, home[0], home[1]) < 9);
+      // Out of cinder, it goes with what it can scrape together, but not one by one.
+      const full = w.pop(this.team) > 70 || (this.broke && value(near) >= this.last);
       if ((value(near) >= this.push && rested) || (full && rested)) { this.mode = 'attack'; this.lastPush = w.tick; }
       return;
     }

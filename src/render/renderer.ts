@@ -57,7 +57,7 @@ export class Renderer {
     const { w, h } = world.map; this.cam.mapW = w; this.cam.mapH = h;
     this.bio = biomeOf(world.map.def.id, storm); this.s.mood(this.bio); this.prints = new Prints(this.s.gl, w, h, this.s.level.shadow > 0 ? 2048 : 1024);
     this.land = makeTerrain(this.s.gl, world.map, this.bio, this.prints.texture); this.s.scene.add(this.land.mesh); this.s.onRestore = () => { this.land.repaint(); this.prints.wipe(); };
-    this.fx = new Fx(this.s.scene); this.fx.height = this.land.height; this.fx.air = this.bio.air; this.fx.mist = this.bio.mist; this.fx.storm = this.bio.storm;
+    this.fx = new Fx(this.s.scene); this.fx.height = this.land.height; this.fx.air = this.bio.air; this.fx.mist = this.bio.mist; this.fx.storm = this.bio.storm; if (this.bio.blown) this.fx.blown = this.bio.blown[0];
     this.fx.jolt = (x, z, k) => { const far = Math.hypot(x - this.cam.x, z - this.cam.y); this.shake = Math.min(1, Math.max(this.shake, k * Math.max(0, 1 - far / 16))); };
     this.fx.scar = (x, z, r, crater) => this.prints.stamp(crater ? 'crater' : 'burn', x, z, r, r, Math.random() * 6.28, crater ? 0.9 : 0.78);
     const style = (t: Team) => { const f = world.teams[t].faction; return f === 'compact' ? 2 : f === 'choir' ? 3 : this.alt(t) ? 1 : 0; }; shared.uStyle.value.set(style(view.me), style((1 - view.me) as Team));
@@ -71,13 +71,13 @@ export class Renderer {
   /** Loose stone. Anything big enough to look solid sits on ground that already is. */
   private scatter() {
     const { w, h, wall } = this.world.map;
-    for (let i = 0; i < 520; i++) {
+    const many = Math.round((520 * (w + RIM * 2) * (h + RIM * 2)) / 7300); for (let i = 0; i < many; i++) {
       const x = -RIM + spot(i) * (w + RIM * 2), z = -RIM + spot(i + 0.5) * (h + RIM * 2), cx = Math.floor(x), cy = Math.floor(z), off = cx < 0 || cy < 0 || cx >= w || cy >= h, solid = off || wall[cy * w + cx];
       const r = solid ? 0.12 + spot(i + 0.2) ** 2 * 0.5 : 0.04 + spot(i + 0.2) ** 3 * 0.11; if (!solid && spot(i + 0.7) > 0.7) continue;
       this.rocks.push({ x, z, r, y: this.land.height(x, z) + r * 0.1, a: spot(i + 0.9) * 6.28, k: (i % 4) + this.bio.stone * 10 });
     }
     // Big scenery stands only where nobody can walk: on the walls, and past the far edges.
-    const set = (name: string, i: number, x: number, z: number, r: number) => this.props.push({ name, seed: i % 3, x, z, r, y: this.land.height(x, z) - 0.06, a: name === 'ribs' || name === 'pipes' || name === 'hulk' ? (spot(i + 0.31) - 0.5) * 1.3 + (spot(i + 0.4) > 0.5 ? 3.14 : 0) : spot(i + 0.31) * 6.28 });
+    const set = (name: string, i: number, x: number, z: number, r: number) => this.props.push({ name, seed: i % 3, x, z, r, y: this.land.height(x, z) - 0.06, a: ['ribs', 'pipes', 'hulk', 'keel'].includes(name) ? (spot(i + 0.31) - 0.5) * 1.3 + (spot(i + 0.4) > 0.5 ? 3.14 : 0) : spot(i + 0.31) * 6.28 });
     let n = 0;
     for (const [wx, wy, rx, ry] of this.world.map.def.walls) for (const [ex, ey] of [[wx, wy], [w - wx, h - wy]]) {
       const count = Math.max(1, Math.round((rx * ry) / 4.2));
@@ -86,7 +86,7 @@ export class Renderer {
         if (x > 0 && z > 0 && x < w && z < h) set(this.bio.high[i % this.bio.high.length], i, x, z, Math.min(1.05, Math.min(rx, ry) * 0.42));
       }
     }
-    for (let j = 0; j < 46; j++) {
+    const n2 = Math.round((46 * (w + h)) / 116); for (let j = 0; j < n2; j++) {
       const i = 100 + j, side = j % 4, t = spot(i + 0.13), deep = 2.6 + spot(i + 0.19) * (RIM - 5);
       const [x, z] = side < 2 ? [-6 + t * (w + 12), -deep] : side === 2 ? [-deep, t * h * 0.92] : [w + deep, t * h * 0.92];
       set(this.bio.edge[(j >> 2) % this.bio.edge.length], i, x, z, 0.9 + spot(i + 0.23) * 1.1);

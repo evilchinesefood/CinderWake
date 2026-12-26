@@ -94,16 +94,18 @@ for(int i=0;i<2;i++)zone*=smoothstep(calm[i].z*.75,calm[i].z*1.25,length(p-calm[
 c*=mix(1.,.5,(1.-smoothstep(0.,.09,ck))*(.2+.65*zone));
 float a=clamp(ck*4.+(1.-zone)*.5,0.,1.);
 // On wet ground the last channel holds how deep the standing water is.
-if(kind>1.5){a=fbm(vec3(p*.17+21.,7.))*.8+big*.25+(mid-.5)*.12;for(int i=0;i<2;i++)a-=.16*(1.-smoothstep(calm[i].z*.35,calm[i].z*.95,length(p-calm[i].xy)));c=mix(c,c*vec3(.5,.52,.5),smoothstep(.46,.56,a));}
+if(kind>1.5&&kind<3.5){a=fbm(vec3(p*.17+21.,7.))*.8+big*.25+(mid-.5)*.12;for(int i=0;i<2;i++)a-=.16*(1.-smoothstep(calm[i].z*.35,calm[i].z*.95,length(p-calm[i].xy)));c=mix(c,c*vec3(.5,.52,.5),smoothstep(.46,.56,a));}
+// Where old decking still shows through the dust.
+if(kind>3.5)a=fbm(vec3(p*.13+31.,5.))*.85+big*.2+(mid-.5)*.1;
 gl_FragColor=vec4(sqrt(c),clamp(a,0.,1.));}`, { size: { value: new THREE.Vector2(W, H) }, calm: { value: calm }, lo: { value: v3(bio.lo) }, hi: { value: v3(bio.hi) }, dr: { value: v3(bio.drift) }, kind: { value: bio.kind } });
   const uBase = { value: null as THREE.Texture | null }; let rt = bake(); uBase.value = rt.texture;
 
   const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
-  mat.customProgramCacheKey = () => `ground ${bio.kind} ${bio.storm ?? 0} ${!!prints}`;
+  mat.customProgramCacheKey = () => `ground ${bio.kind} ${bio.storm ?? 0} ${!!bio.glow} ${!!prints}`;
   mat.onBeforeCompile = s => {
-    Object.assign(s.uniforms, shared, { uBase, uRock: { value: v3(bio.rock) }, uPrints: { value: prints ?? null }, uSpan: { value: new THREE.Vector2(w, h) } });
+    Object.assign(s.uniforms, shared, { uBase, uRock: { value: v3(bio.rock) }, uGlow: { value: v3(bio.glow ?? [1, 0.102, 0.013]) }, uBlown: { value: v3(bio.blown?.[1] ?? [0, 0, 0]) }, uPrints: { value: prints ?? null }, uSpan: { value: new THREE.Vector2(w, h) } });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aLit;varying vec2 vLit;varying vec3 vW,vN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=position;vN=normal;vLit=aLit;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform sampler2D uBase;uniform vec3 uRock;uniform vec2 uStyle;varying vec2 vLit;varying vec3 vW,vN;\n#define KIND ${bio.kind}\n#define STORM ${bio.storm ?? 0}\n${prints ? '#define PRINTS\nuniform sampler2D uPrints;uniform vec2 uSpan;' : ''}\n${PARS}\nfloat gM,gR;vec3 gE;
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform sampler2D uBase;uniform vec3 uRock,uGlow,uBlown;uniform vec2 uStyle;varying vec2 vLit;varying vec3 vW,vN;\n#define KIND ${bio.kind}\n#define STORM ${bio.storm ?? 0}\n${bio.glow ? '#define ALIVE\n' : ''}${prints ? '#define PRINTS\nuniform sampler2D uPrints;uniform vec2 uSpan;' : ''}\n${PARS}\nfloat gM,gR;vec3 gE;
 float hs(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5);}
 // Ground a base has claimed: riveted plating, or slabs of carved stone.
 void claim(vec2 ch,float style,vec4 n1,vec4 n2,inout vec3 c){
@@ -138,19 +140,41 @@ c=mix(c,uRock*mix(.5,1.6,smoothstep(.28,.7,strata))*mix(.75,1.25,n2.g),cliff);}
 c=mix(c,c*1.4+uRock*.16,smoothstep(.5,1.,vW.y)*(1.-cliff));
 #if KIND==0
 float ck=b.a*.25+(n2.g-.5)*.012;
-gE=vec3(1.,.102,.013)*(1.-smoothstep(.0,.034,ck))*(1.-cliff)*(1.6+.9*sin(uTime*.7+n1.r*22.))*(.55+n2.r);
-gE+=vec3(1.,.1,.01)*.05*(1.-smoothstep(.0,.13,ck))*(1.-cliff);
-#if STORM==1
-// Fire rises through the cracks in slow waves.
-{float wave=pow(.5+.5*sin(uTime*.55-dot(vW.xz,vec2(.16,.1))+n1.r*3.),5.);gE=gE*(1.25+1.6*wave)+vec3(1.,.13,.016)*(1.-smoothstep(.0,.06,ck))*(1.-cliff)*(.25+.9*wave);}
+gE=uGlow*(1.-smoothstep(.0,.034,ck))*(1.-cliff)*(1.6+.9*sin(uTime*.7+n1.r*22.))*(.55+n2.r);
+gE+=uGlow*.05*(1.-smoothstep(.0,.13,ck))*(1.-cliff);
+#ifdef ALIVE
+// A living mat spreads between the cracks, pale and faintly lit.
+{float mat=smoothstep(.5,.64,n1.r*.55+texture2D(uNoise,vW.zx*.075).g*.5)*(1.-cliff),web=1.-smoothstep(.0,.16,texture2D(uNoise,vW.xz*.42+(n1.rg-.5)*.1).b);c=mix(c,vec3(.105,.125,.108)*(.55+.8*n2.r),mat*.72);c+=mat*web*vec3(.06,.085,.07);gE+=uGlow*mat*(web*.07+.5*smoothstep(.8,.9,texture2D(uNoise,vW.xz*.23).a)*smoothstep(.5,.62,n2.g));}
+#endif
+#if STORM==1||STORM==4
+// Light rises through the cracks in slow waves.
+{float wave=pow(.5+.5*sin(uTime*.55-dot(vW.xz,vec2(.16,.1))+n1.r*3.),5.);gE=gE*(1.25+1.6*wave)+uGlow*1.1*(1.-smoothstep(.0,.06,ck))*(1.-cliff)*(.25+.9*wave);}
 #endif
 #elif KIND==1
 float dry=(1.-smoothstep(.0,.05,b.a*.25+(n2.g-.5)*.014))*(1.-cliff);c*=1.-dry*.72;
-#if STORM==2
-// Sheets of sand race over the ground with the wind.
-{vec2 g=vec2(dot(vW.xz,vec2(.974,.225)),dot(vW.xz,vec2(-.225,.974)));float sh=texture2D(uNoise,vec2(g.x*.035-uTime*.2,g.y*.24)).r*.6+texture2D(uNoise,vec2(g.x*.09-uTime*.47,g.y*.7)).g*.4;c=mix(c,vec3(.33,.25,.155),smoothstep(.46,.68,sh)*.42*(1.-cliff*.6));}
+#elif KIND==3
+// Bare ice: deep and glassy, with pale fractures frozen into it, and snow banked up everywhere else.
+float sheet=smoothstep(.55,.6,b.a+(n2.g-.5)*.04)*(1.-cliff)*step(vW.y,.4),rim=smoothstep(.47,.55,b.a+(n1.g-.5)*.05)*(1.-sheet)*(1.-cliff),bank=smoothstep(.4,.62,n1.r*.6+n2.r*.25+vW.y*.22)*(1.-cliff);
+c=mix(c,vec3(.235,.252,.288)*mix(.88,1.1,n1.g)*mix(.95,1.04,n2.g),max(rim*.65,(.35+.6*bank)*(1.-sheet)));
+if(sheet>.01){float fr=(1.-smoothstep(.0,.05,texture2D(uNoise,vW.xz*.085+(n1.rg-.5)*.03).b))+.6*(1.-smoothstep(.0,.04,texture2D(uNoise,vW.xz*.21+.3).b));c=mix(c,mix(vec3(.016,.03,.046),vec3(.052,.08,.105),n1.g)+vec3(.17,.2,.24)*fr*smoothstep(.35,.6,n1.r),sheet);gE=sheet*vec3(.008,.016,.026)*(1.+smoothstep(.45,.8,n1.r));if(sheet>.5)gR=.24;}
+#elif KIND==4
+// Deck plates, scoured clean in places: seams, bolts, scorch and rust.
+{float bare=smoothstep(.5,.6,b.a+(n1.g-.5)*.16+(n2.r-.5)*.1)*(1.-cliff)*step(.9,vN.y)*step(vW.y,.4);
+if(bare>.01){vec2 id=floor(vW.xz/3.),f=fract(vW.xz/3.),sz=vec2(3.);float cut=hs(id+2.);
+// Big plates, some of them cut in two one way or the other, so they never line up like bricks.
+if(cut>.7){id.x+=.5*floor(f.x*2.);f.x=fract(f.x*2.);sz.x=1.5;}else if(cut>.4){id.y+=.5*floor(f.y*2.);f.y=fract(f.y*2.);sz.y=1.5;}
+vec2 qd=min(f,1.-f)*sz;float ed=min(qd.x,qd.y),tone=hs(id*2.+5.);
+vec3 pl=mix(vec3(.05,.056,.066),vec3(.105,.112,.122),tone)*(.62+.75*n2.r);pl=mix(pl,vec3(.125,.055,.03),smoothstep(.52,.72,n1.g*.6+n2.g*.45)*.75);
+if(tone>.8)pl=mix(pl,vec3(.21,.14,.03),step(.5,fract((vW.x+vW.z)*.95))*smoothstep(.62,.56,f.y*sz.y)*smoothstep(.38,.55,n1.r+n2.g*.3)*.75);
+pl*=1.-.88*smoothstep(.06,.02,ed);pl+=.055*smoothstep(.055,.08,ed)*smoothstep(.15,.1,ed);pl=mix(pl,vec3(.2,.2,.205),smoothstep(.07,.045,length(qd-.26))*.7);
+c=mix(c,pl,bare*.92);if(bare>.6)gR=.52;}}
 #endif
-#else
+#if KIND==1||KIND==3||KIND==4
+#if STORM==2
+// Sheets of whatever the wind carries race over the ground.
+{vec2 g=vec2(dot(vW.xz,vec2(.974,.225)),dot(vW.xz,vec2(-.225,.974)));float sh=texture2D(uNoise,vec2(g.x*.035-uTime*.2,g.y*.24)).r*.6+texture2D(uNoise,vec2(g.x*.09-uTime*.47,g.y*.7)).g*.4;c=mix(c,uBlown,smoothstep(.46,.68,sh)*.42*(1.-cliff*.6));}
+#endif
+#elif KIND==2
 // Black water: dark, glassy, with slow light sliding over it and a rusty tide line.
 float pool=smoothstep(.555,.59,b.a+(n2.g-.5)*.03)*(1.-cliff)*step(vW.y,.4),tide=smoothstep(.5,.555,b.a+(n1.g-.5)*.05)*(1.-pool)*(1.-cliff);
 c=mix(c,vec3(.085,.038,.016),tide*.55);c=mix(c,vec3(.005,.011,.012),pool*.92);

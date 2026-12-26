@@ -39,6 +39,12 @@ const mark = `<defs>${grads}<linearGradient id="ring" x1="22" y1="80" x2="80" y2
 /** One flat color, for phones that tint icons to match the wallpaper. The ring breaks where the shard crosses it. */
 const flat = `<g transform="translate(50 50) scale(.72) translate(-50 -50)"><path d="M33.6 82.6A36 36 0 1 1 66.4 82.6" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round"/><path d="${poly('top r1 r2 br bl l2 l1')}" fill="#fff" stroke="#000" stroke-width="5" paint-order="stroke"/></g>`;
 
+/** The tile for a games menu: the same picture in a six-sided metal frame, like the ones beside it. */
+const hex = 'M65 4Q75-1 85 4l55 32q10 6 10 17v62q0 11-10 17l-55 32q-10 5-20 0l-55-32q-10-6-10-17V53q0-11 10-17Z';
+const tile = `<svg xmlns="http://www.w3.org/2000/svg" width="150" height="168" viewBox="0 0 150 168"><title>Cinderwake</title><defs><clipPath id="hex"><path d="${hex}"/></clipPath>
+<linearGradient id="rim" x2=".7" y2="1"><stop stop-color="#e9d3c0"/><stop offset=".3" stop-color="#7a5a4c"/><stop offset=".62" stop-color="#2c1d1b"/><stop offset="1" stop-color="#a8512a"/></linearGradient></defs>
+<g clip-path="url(#hex)"><g transform="translate(-9 -1) scale(1.68)">${picture(0.95)}</g><path d="${hex}" fill="none" stroke="#0d0708" stroke-width="17"/><path d="${hex}" fill="none" stroke="url(#rim)" stroke-width="13"/><path d="${hex}" fill="none" stroke="#fff" stroke-width="2" opacity=".35"/></g></svg>`;
+
 const out = process.argv[2] ?? 'public'; mkdirSync(out, { recursive: true });
 const b = await chromium.launch(), p = await b.newPage();
 const draw = async (name, s, body, round = 0) => {
@@ -51,5 +57,6 @@ await draw('icon-180', 180, picture(1.06));
 for (const s of [192, 512]) { await draw(`icon-${s}`, s, picture(1.06), 0.22); await draw(`icon-mask-${s}`, s, picture(0.82)); }
 await draw('icon-mono-512', 512, flat);
 writeFileSync(`${out}/icon.svg`, svg(mark, 100));
+writeFileSync(`${out === 'public' ? 'art' : out}/menu-tile.svg`, tile);
 if (out === 'public') writeFileSync('src/ui/mark.svg', svg(mark, 100));
 await b.close();

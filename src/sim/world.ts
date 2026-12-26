@@ -7,6 +7,7 @@ import {
 import type { BuildingDef, FactionId, UnitDef } from './data.ts';
 import { buildMap } from './map.ts';
 import type { MapData, MapDef } from './map.ts';
+import { find, pack, strip, unpack } from './pack.ts';
 import { PathGrid } from './path.ts';
 import { Rng } from './rng.ts';
 
@@ -71,6 +72,8 @@ export type GameEvent =
 const s = (v: number) => Math.round(v * TICK);
 export const isAir = (e: Entity) => e.kind === 'unit' && e.def.role === 'flyer';
 export const dist = (ax: number, ay: number, bx: number, by: number) => Math.sqrt((ax - bx) ** 2 + (ay - by) ** 2);
+
+export type SavedWorld = ReturnType<World['save']>;
 
 export class World {
   map: MapData; grid: PathGrid; rng: Rng; tick = 0; winner: Team | null = null;
@@ -733,10 +736,12 @@ export class World {
       ts.repeat = [...ts.repeat.filter(v => v !== id), id];
     }
   }
+  /** Finished cores that have no cinder left to dig nearby. */
+  dry(team: Team): number { return this.buildings.filter(b => b.team === team && b.done && b.def.role === 'core' && !this.nodes.some(n => dist(b.x, b.y, n.x, n.y) <= ECON.reach)).length; }
   /** Two workers can share a cinder patch. Any more would only fill the army cap. */
   private wantsWorkers(team: Team): boolean {
     const mine = this.buildings.filter(b => b.team === team), cores = mine.filter(b => b.done && b.def.role === 'core');
-    const patches = this.nodes.filter(n => cores.some(c => dist(c.x, c.y, n.x, n.y) <= 11)).length;
+    const patches = this.nodes.filter(n => cores.some(c => dist(c.x, c.y, n.x, n.y) <= ECON.reach)).length;
     const have = this.units.filter(u => u.team === team && u.def.role === 'worker').length + mine.reduce((n, b) => n + b.queue.filter(q => UNITS[q.id]?.role === 'worker').length, 0);
     return have < patches * 2;
   }
@@ -779,7 +784,8 @@ export class World {
     }
   }
   private upkeep() {
-    // Once a second: traits, repairs and unattended construction sites.
+    // Once a second: traits, repairs, unattended construction sites, and ash sifted by cores that ran dry.
+    for (const t of [0, 1] as Team[]) { const n = this.dry(t) * ECON.sift, ts = this.teams[t]; ts.cinder += n; ts.stats.gathered += n; }
     for (const u of this.units) {
       const f = this.teams[u.team].faction;
       if (f === 'bloom' && u.hp < u.def.hp && this.mire[u.team][this.cell(u.x, u.y)]) u.hp = Math.min(u.def.hp, u.hp + TRAITS.mireHeal);
@@ -844,6 +850,28 @@ export class World {
       this.events.push({ k: 'over', winner: this.winner });
       break;
     }
+  }
+
+  /** Everything needed to carry on later, as plain JSON. A restored match plays out exactly as this one would have. */
+  save() {
+    const { map, tick, winner, nodes, wells, mireVersion, nextId } = this;
+    return {
+      map: map.def.id, tick, winner, nodes, wells, mireVersion, nextId, rng: this.rng.s, alert: this.lastAlert,
+      units: this.units.map(strip), buildings: this.buildings.map(strip), shells: this.shells.map(strip),
+      mire: this.mire.map(pack), wall: pack(map.wall), blocked: pack(this.grid.blocked),
+      teams: this.teams.map(t => ({ ...t, visible: pack(t.visible), explored: pack(t.explored), seen: [...t.seen.values()].map(strip) })),
+    };
+  }
+  /** Rebuilds a match from `save()`. Throws when the save does not fit this version of the game. */
+  static load(d: SavedWorld, map: MapDef): World {
+    const w = new World(map, [d.teams[0].faction, d.teams[1].faction], 0), size = w.map.w * w.map.h;
+    if (d.map !== map.id || d.wall !== pack(w.map.wall) || d.wells.length !== w.wells.length) throw new Error('The map has changed');
+    w.tick = d.tick; w.winner = d.winner; w.nodes = d.nodes; w.wells = d.wells; w.mireVersion = d.mireVersion; w.nextId = d.nextId; w.rng.s = d.rng; w.lastAlert = [...d.alert];
+    w.units = d.units.map(u => ({ ...u, def: find(UNITS, u.def) })); w.buildings = d.buildings.map(b => ({ ...b, def: find(BUILDINGS, b.def) })); w.shells = d.shells.map(p => ({ ...p, def: find(UNITS, p.def) }));
+    w.mire = [unpack(d.mire[0], size), unpack(d.mire[1], size)]; w.grid.blocked.set(unpack(d.blocked, size)); w.grid.refresh();
+    w.teams = d.teams.map(t => ({ ...t, visible: unpack(t.visible, size), explored: unpack(t.explored, size), seen: new Map(t.seen.map(g => [g.id, { ...g, def: find(BUILDINGS, g.def) }])) })) as [TeamState, TeamState];
+    w.byId = new Map([...w.units, ...w.buildings].sort((a, b) => a.id - b.id).map(e => [e.id, e])); w.rehash();
+    return w;
   }
 
   /** Cheap fingerprint of the match state, for replay checks. */

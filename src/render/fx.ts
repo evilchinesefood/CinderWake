@@ -67,7 +67,7 @@ float core=smoothstep(1.1,.5,y),halo=pow(max(0.,1.-y/4.),2.)*.3;vec3 c=mix(vC.rg
   height: (x: number, z: number) => number = () => 0;
   /** Weather: embers, dust or drizzle, and low mist, set by the map. */
   air: Biome['air'] | null = null; mist: Biome['mist'] | null = null; private drift = 0; private clock = 0;
-  /** Rough weather, and whether this device can afford all of it. */ storm: Biome['storm']; rich = true; private view: [number, number, number, number] = [0, 0, 1, 1];
+  /** Rough weather, and whether this device can afford all of it. */ storm: Biome['storm']; rich = true; /** The color of what a sideways storm carries. */ blown = '#e8c48c'; private view: [number, number, number, number] = [0, 0, 1, 1];
   /** How hard the ground just shook, 0 to 1. The renderer turns it into camera motion. */
   jolt: (x: number, z: number, k: number) => void = () => {};
 
@@ -145,7 +145,7 @@ float core=smoothstep(1.1,.5,y),halo=pow(max(0.,1.-y/4.),2.)*.3;vec3 c=mix(vC.rg
   spew(x: number, y: number, z: number) { this.bit(x, y, z, 1.7, 6.2, 0.1, 0.03, 1.5, Math.random() < 0.6 ? '#ff7a26' : '#ffb765', 3.4, 1, 1, 2, 7, 0.25); }
   /** Rain and blowing sand. Every streak is worked out from the clock, so nothing has to be remembered between frames. */
   private weather() {
-    if (!this.storm || this.storm === 1) return; const [x0, z0, x1, z1] = this.view, W = x1 - x0, H = z1 - z0, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, t = this.clock, hash = (n: number) => { const v = Math.sin(n * 127.1) * 43758.5; return v - Math.floor(v); }, wrap = (v: number, c: number, s: number) => c - s / 2 + ((((v - c) % s) + s * 1.5) % s);
+    if (this.storm !== 2 && this.storm !== 3) return; const [x0, z0, x1, z1] = this.view, W = x1 - x0, H = z1 - z0, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, t = this.clock, hash = (n: number) => { const v = Math.sin(n * 127.1) * 43758.5; return v - Math.floor(v); }, wrap = (v: number, c: number, s: number) => c - s / 2 + ((((v - c) % s) + s * 1.5) % s);
     if (this.storm === 3) {
       const c = lin('#9dc3e6'), n = this.rich ? 150 : 80;
       for (let i = 0; i < n; i++) {
@@ -156,7 +156,7 @@ float core=smoothstep(1.1,.5,y),halo=pow(max(0.,1.-y/4.),2.)*.3;vec3 c=mix(vC.rg
       }
       return;
     }
-    const c = lin('#e8c48c'), n = this.rich ? 70 : 36, gust = 0.6 + 0.4 * Math.sin(t * 0.5) * Math.sin(t * 0.23 + 1);
+    const c = lin(this.blown), n = this.rich ? 70 : 36, gust = 0.6 + 0.4 * Math.sin(t * 0.5) * Math.sin(t * 0.23 + 1);
     for (let i = 0; i < n; i++) { const v = 8 + hash(i) * 7, x = wrap(hash(i + 0.1) * 97 + t * v, cx, W + 6), z = wrap(hash(i + 0.6) * 83 + t * v * 0.23, cz, H), y = 0.15 + hash(i + 0.8) ** 2 * 2.6, l = 1.3 + hash(i + 0.4) * 2; this.lines.push(x, y, z, x + l, y + 0.03, z + l * 0.23, c.r * 0.55, c.g * 0.55, c.b * 0.55, 0.16 * gust + 0.05, 0.02 + hash(i + 0.2) * 0.025, 0, 3); }
   }
   /** Queues everything alive this frame. Call after the renderer has added its own marks. */

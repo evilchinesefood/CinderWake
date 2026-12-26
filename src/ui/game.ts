@@ -9,19 +9,22 @@ import { biomeOf } from '../render/biome.ts';
 import { FOE, FRIEND, GOLD, ORE, Renderer } from '../render/renderer.ts';
 import type { ViewState } from '../render/renderer.ts';
 import { icon } from '../render/stage.ts';
-import { ambience, play, suspend } from './audio.ts';
+import { ambience, heat, music, play, suspend } from './audio.ts';
 import { guide } from './guide.ts';
+import { forget, keep } from './keep.ts';
+import type { Kept } from './keep.ts';
+import { enter } from './record.ts';
+import type { Medal } from './record.ts';
 import { button, settingRows } from './settings.ts';
-import { el, glyph, press, store } from './dom.ts';
+import { clock, el, glyph, press, store } from './dom.ts';
 import type { Drag } from './dom.ts';
 import { attachInput } from './input.ts';
 
 export interface MatchSetup { mine: FactionId; theirs: FactionId; level: Level; map: MapDef; /** The map's rough-weather version. Looks and sound only. */ storm?: boolean; seed: number }
-export interface MatchResult { won: boolean; time: number; stats: World['teams'][0]['stats'] }
+export interface MatchResult { won: boolean; time: number; stats: World['teams'][0]['stats']; level: Level; /** What this match earned. */ medals: Medal[]; best: boolean }
 interface Card { slot: HTMLElement; root: HTMLButtonElement; count: HTMLElement; /** What it is waiting for, in place of the price. */ need: HTMLElement; /** How far along the one being made is. */ bar: HTMLElement; /** Tiny enemy portrait: what this unit is good against right now. */ foe: HTMLImageElement; again: HTMLButtonElement | null; id: string; key: string }
 
 const ME: Team = 0;
-const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 
 /** Short reasons that fit on a card. */
 const WAIT: Record<string, string> = { 'Army cap reached': 'No room', 'Army is full': 'Army full', 'Queue is full': 'Queue full', 'In progress': 'Working', 'Fully upgraded': 'Complete' };
@@ -36,13 +39,18 @@ export class Game {
   private ui: Record<string, HTMLElement> = {}; private mini: HTMLCanvasElement; private squadBtns: HTMLElement[] = [];
   private onExit: (r: MatchResult | null) => void; private lastAll = 0; private homeAt = 0; private jump: [number, number] | null = null; private open: 'train' | 'build' | null = null; private lastSquad = [0, 0, 0]; private selKey = '';
   /** Enemy fighters seen and not yet known dead. */ private foes = new Map<number, UnitDef>(); private finger: [number, number] = [0, 0]; private loose = false;
+  private setup: MatchSetup; /** When the match was last written down, and whether that worked. */ private savedAt = 0; private safe = false; private result: MatchResult | null = null;
+  /** How hard the fighting in view is, 0 to 1. The music follows it. */ private fury = 0;
   private keys = (e: KeyboardEvent) => this.key(e);
+  /** Phones may close a page without warning, so the match is written down whenever it goes out of sight. */
+  private away = () => { this.put(); };
   private vis = () => { if (document.hidden && !this.ended) this.setPaused(true); suspend(document.hidden); };
 
-  constructor(host: HTMLElement, s: MatchSetup, onExit: (r: MatchResult | null) => void) {
-    this.onExit = onExit;
-    this.world = new World(s.map, [s.mine, s.theirs], s.seed);
-    this.ai = new AI(this.world, 1, s.level, s.seed);
+  /** `from` carries on a saved match instead of starting a new one. */
+  constructor(host: HTMLElement, s: MatchSetup, onExit: (r: MatchResult | null) => void, from?: Kept) {
+    this.onExit = onExit; this.setup = s;
+    this.world = from?.world ?? new World(s.map, [s.mine, s.theirs], s.seed); this.savedAt = this.world.tick;
+    this.ai = from?.ai ?? new AI(this.world, 1, s.level, s.seed);
     this.r = new Renderer(this.world, this.view, s.storm); const canvas = this.r.canvas; this.r.cue = play;
     this.mini = el('canvas', { class: 'mini', width: s.map.w * 4, height: s.map.h * 4 });
     this.mini.style.aspectRatio = `${s.map.w}/${s.map.h}`;
@@ -51,7 +59,7 @@ export class Game {
     const core = this.world.buildings.find(b => b.team === ME)!;
     // Show the base and the ground around it: at least 14 tiles tall and 14 wide.
     this.r.cam.zoom = Math.max(18, Math.min(42, this.r.cam.vh / 11.2, this.r.cam.vw / 14));
-    this.insets(); this.look(core.x, core.y);
+    if (from) this.r.cam.zoom = from.seat.spot[2]; this.insets(); if (from) this.look(from.seat.spot[0], from.seat.spot[1]); else this.look(core.x, core.y);
     this.detach = attachInput(canvas, {
       tap: (x, y, d) => this.tap(x, y, d),
       pan: (dx, dy) => { this.r.cam.pan(dx, dy); this.panned += Math.abs(dx) + Math.abs(dy); },
@@ -65,15 +73,19 @@ export class Game {
     this.ro = new ResizeObserver(() => { this.r.resize(); this.insets(); });
     this.ro.observe(canvas);
     addEventListener('keydown', this.keys);
-    document.addEventListener('visibilitychange', this.vis);
-    ambience(true, biomeOf(s.map.id, s.storm).storm);
-    this.setTab(null); this.showTip();
+    document.addEventListener('visibilitychange', this.vis); addEventListener('pagehide', this.away);
+    ambience(true, biomeOf(s.map.id, s.storm).storm); music(s.mine);
+    if (from) {
+      const { squads, foes, tip } = from.seat; this.squads = squads; this.tip = tip;
+      for (const id of foes) { const e = this.world.byId.get(id); if (e?.kind === 'unit') this.foes.set(id, e.def); }
+    }
+    this.setTab(null); this.showTip(); if (from) this.toast(`Back in the match at ${clock(this.world.tick / TICK)}`, 2.6);
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
   }
   destroy() {
     cancelAnimationFrame(this.raf); this.detach(); this.ro.disconnect(); ambience(false);
-    removeEventListener('keydown', this.keys); document.removeEventListener('visibilitychange', this.vis);
+    removeEventListener('keydown', this.keys); document.removeEventListener('visibilitychange', this.vis); removeEventListener('pagehide', this.away);
     this.r.dispose(); this.root.remove();
   }
 
@@ -87,22 +99,27 @@ export class Game {
       let n = 0;
       while (this.acc >= 1 / TICK && n++ < 4 && !this.ended) { this.tick(); this.acc -= 1 / TICK; }
       if (n >= 4) this.acc = 0;
+      if (this.world.tick - this.savedAt >= 10 * TICK) this.put();
     }
     if (this.view.send) this.steer(dt);
     this.r.calm = this.paused || this.shown;
     this.r.draw(this.paused || this.ended ? 1 : Math.min(1, this.acc * TICK), dt);
     if ((this.hudT -= dt) <= 0) {
-      this.hudT = 0.12; this.updateHud();
+      this.hudT = 0.12; this.updateHud(); this.fury *= 0.975; heat(this.paused || this.ended ? 0 : this.fury);
       for (const p of this.pings) p.t += 0.12;
       this.pings = this.pings.filter(p => p.t < 4);
       this.r.minimap(this.mini, this.pings);
     }
     if (this.toastT > 0 && (this.toastT -= dt) <= 0) this.ui.toast.classList.remove('show');
     if (this.ended && !this.shown && (this.r.ending ? this.r.settled : (this.overT -= dt) <= 0)) {
-      const ts = this.world.teams[ME], won = this.world.winner === ME; this.shown = true; play(won ? 'win' : 'lose'); this.ui.fin.remove();
-      this.onExit({ won, time: this.world.tick / TICK, stats: ts.stats });
+      this.shown = true; play(this.result!.won ? 'win' : 'lose'); this.ui.fin.remove(); this.onExit(this.result);
     }
   };
+  /** Writes the match down as it stands. */
+  private put() {
+    if (this.ended) return; const c = this.r.cam; this.savedAt = this.world.tick;
+    this.safe = keep(this.setup, this.world, this.ai, { squads: this.squads, spot: [...c.spot(), c.zoom], foes: [...this.foes.keys()], tip: this.tip });
+  }
   /** Advance one simulation step and react to what happened in it. */
   tick() {
     const w = this.world;
@@ -116,7 +133,7 @@ export class Game {
       const x = e.k === 'shot' ? e.x1 : e.x, y = e.k === 'shot' ? e.y1 : e.y;
       if (e.k === 'alert') {
         if (e.team === ME && !this.onScreen(x, y)) {
-          play('alert'); this.toast('Under attack. Tap to look.', 4); this.jump = [x, y]; this.ui.toast.classList.add('alarm'); this.pings.push({ x, y, t: 0 });
+          this.fury = Math.max(this.fury, 0.35); play('alert'); this.toast('Under attack. Tap to look.', 4); this.jump = [x, y]; this.ui.toast.classList.add('alarm'); this.pings.push({ x, y, t: 0 });
         }
         continue;
       }
@@ -125,6 +142,7 @@ export class Game {
       if (e.team === ME && e.k === 'built') { play('built'); this.toast(`${BUILDINGS[e.def].name} complete`); }
       else if (e.team === ME && e.k === 'trained') play('trained');
       else if (w.teams[ME].visible[w.cell(x, y)]) {
+        if (e.k === 'shot' || e.k === 'blast') this.fury = Math.min(1, this.fury + (e.k === 'blast' ? 0.05 : 0.025));
         const v = Math.max(0, 1 - dist(x, y, cam.x, cam.y) / 22);
         if (v > 0 && (e.k === 'shot' || e.k === 'blast' || e.k === 'death')) play(e.k === 'death' && e.building ? 'blast' : e.k, v);
       }
@@ -137,6 +155,9 @@ export class Game {
     }
   }
   private finish(won: boolean) {
+    // The books are closed here, not on the result screen, so quitting during the ending changes nothing.
+    const s = this.setup, time = this.world.tick / TICK, stats = this.world.teams[ME].stats; forget(); music(null);
+    this.result = { won, time, stats, level: s.level, ...enter({ mine: s.mine, theirs: s.theirs, level: s.level, map: s.map.id, storm: !!s.storm, won, time, killed: stats.killed, lost: stats.lost, when: Date.now() }) };
     this.ended = true; this.view.ghost = this.view.box = this.view.send = null; this.view.selected.clear(); this.ui.tip.hidden = true; this.root.classList.add('ending'); this.skipAt = performance.now() + 1100; this.detach(); this.detach = () => {};
     this.ui.fin.append(el('strong', {}, won ? 'Their last core is coming down' : 'Your last core is coming down'), el('span', {}, 'Tap to skip')); this.ui.fin.hidden = false;
     this.root.addEventListener('pointerdown', () => this.skip());
@@ -144,7 +165,7 @@ export class Game {
   private skip() { if (this.ended && !this.shown && performance.now() > this.skipAt) this.r.settle(); }
   setPaused(v: boolean) {
     if (this.ended) return;
-    this.paused = v; this.ui.pause.hidden = !v; this.view.send = null; this.leaving = false; this.ui.leave.textContent = 'Leave match'; this.ui.leave.classList.remove('sure'); this.read(false); this.about(false);
+    this.paused = v; this.ui.pause.hidden = !v; this.view.send = null; this.leaving = false; if (v) this.put(); this.ui.leave.textContent = this.safe ? 'Save and leave' : 'Leave match'; this.ui.leave.classList.remove('sure'); this.read(false); this.about(false);
     // Built afresh each time, because tips and full screen can also change outside the panel.
     this.ui.sets.replaceChildren(...(v ? settingRows(() => this.r.resize(), { get: () => this.tipsOn && this.tip < this.tips().length, set: on => { this.tipsOn = on; store.set('tipsDone', !on); if (on && this.tip >= this.tips().length) this.tip = 0; this.showTip(); } }) : []));
   }
@@ -384,8 +405,8 @@ export class Game {
       btn('big ret', 'retreat', 'Retreat', () => this.retreat()),
       btn('big atk', 'attack', 'Attack', () => this.charge()));
     u.pad = el('div', { class: 'pad' }, u.acts, u.army);
-    // Leaving throws the match away, so it takes a second tap.
-    u.leave = button('Leave match', () => { if (this.leaving) { this.onExit(null); return; } this.leaving = true; u.leave.textContent = 'Tap again to leave'; u.leave.classList.add('sure'); });
+    // The match is kept, so leaving is one tap. Where it cannot be kept, leaving throws it away and takes a second one.
+    u.leave = button('Leave match', () => { if (this.safe || this.leaving) { this.onExit(null); return; } this.leaving = true; u.leave.textContent = 'Tap again to leave'; u.leave.classList.add('sure'); });
     u.pause = el('div', { class: 'veil', hidden: true }, el('div', { class: 'panel wide' }, el('div', { class: 'ways' }, el('h2', {}, 'Paused'),
       button('Resume', () => this.setPaused(false), 'primary'), button('How to play', () => this.read(true)), u.leave),
       u.sets = el('div', { class: 'sets' })));

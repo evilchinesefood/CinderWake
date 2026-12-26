@@ -183,10 +183,34 @@ describe('faction traits', () => {
   });
 });
 
+describe('running dry', () => {
+  it('sifts a little cinder from the ash once a core has no field left, and only then', () => {
+    const w = world(), t = w.teams[0]; w.units = w.units.filter(u => u.team !== 0);
+    let had = t.cinder; run(w, 10); expect(t.cinder).toBe(had); expect(w.dry(0)).toBe(0);
+    w.nodes = []; had = t.cinder; run(w, 10); expect(w.dry(0)).toBe(1); expect(t.cinder - had).toBe(10 * ECON.sift);
+  });
+});
+
 describe('determinism', () => {
   it('replays a match exactly from the same seed', () => {
     const play = (seed: number) => { const w = world('bloom', 'choir', seed), a = [new AI(w, 0, 'hard', seed), new AI(w, 1, 'normal', seed + 1)]; for (let i = 0; i < 200 * TICK; i++) { a.forEach(v => v.step()); w.step(); } return w.checksum(); };
     expect(play(7)).toBe(play(7)); expect(play(7)).not.toBe(play(8));
+  });
+  it.each([['compact', 'bloom', 0], ['bloom', 'choir', 1], ['choir', 'compact', 2]] as const)('puts a match of %s against %s away every 40 seconds and always carries on exactly', (a, b, m) => {
+    const w = new World(MAPS[m], [a, b], 21), ais = [new AI(w, 0, 'hard', 3), new AI(w, 1, 'normal', 4)], all = () => ({ w: w.save(), a: ais.map(v => v.save()) }); let copy: { w: World; a: AI[] } | null = null, shots = 0, stops = 0;
+    for (let i = 0; i < 900 * TICK && w.winner === null; i++) {
+      if (i % (40 * TICK + 1) === 0) {
+        if (copy) expect({ w: copy.w.save(), a: copy.a.map(v => v.save()) }).toEqual(all());
+        const d = JSON.parse(JSON.stringify(all())), x = World.load(d.w, MAPS[m]); copy = { w: x, a: [AI.load(x, 0, 'hard', d.a[0]), AI.load(x, 1, 'normal', d.a[1])] }; stops++;
+      }
+      ais.forEach(v => v.step()); w.step(); copy!.a.forEach(v => v.step()); copy!.w.step(); shots += w.events.length; expect(copy!.w.events).toEqual(w.events); w.events = []; copy!.w.events = [];
+    }
+    expect(w.winner).not.toBeNull(); expect(copy!.w.winner).toBe(w.winner); expect(copy!.w.checksum()).toBe(w.checksum()); expect(stops).toBeGreaterThan(4); expect(shots).toBeGreaterThan(300);
+  });
+  it('refuses a saved match that no longer fits the game', () => {
+    const d = JSON.parse(JSON.stringify(world().save()));
+    expect(() => World.load(d, MAPS[1])).toThrow(); expect(() => World.load({ ...d, wall: '0.1' }, MAPS[0])).toThrow();
+    d.units[0].def = 'gone'; expect(() => World.load(d, MAPS[0])).toThrow();
   });
   it('starts each faction with its own worker', () => { for (const f of FACTION_IDS) expect(own(world(f, 'compact')).every(u => u.def === unitFor(f, 'worker'))).toBe(true); });
 });

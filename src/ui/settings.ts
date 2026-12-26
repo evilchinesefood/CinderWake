@@ -5,15 +5,15 @@ import type { Level } from '../sim/ai.ts';
 import { MAPS } from '../sim/map.ts';
 import { stage } from '../render/stage.ts';
 import type { Gfx } from '../render/stage.ts';
-import { play, setSound, unlock } from './audio.ts';
+import { play, setMusic, setSound, unlock } from './audio.ts';
 import { el, store } from './dom.ts';
 import { full } from './screen.ts';
 
-export interface Choice { mine: FactionId; theirs: FactionId | 'any'; level: Level; map: string; storm: boolean; sound: boolean; gfx: Gfx; shake: boolean }
-export const choice: Choice = { mine: 'compact', theirs: 'any', level: 'easy', map: MAPS[0].id, storm: false, sound: true, gfx: 'auto', shake: !matchMedia('(prefers-reduced-motion: reduce)').matches, ...store.get<Partial<Choice>>('choice', {}) };
+export interface Choice { mine: FactionId; theirs: FactionId | 'any'; level: Level; map: string; storm: boolean; sound: boolean; music: boolean; gfx: Gfx; shake: boolean }
+export const choice: Choice = { mine: 'compact', theirs: 'any', level: 'easy', map: MAPS[0].id, storm: false, sound: true, music: true, gfx: 'auto', shake: !matchMedia('(prefers-reduced-motion: reduce)').matches, ...store.get<Partial<Choice>>('choice', {}) };
 if (!FACTIONS[choice.mine]) choice.mine = 'compact';
 if (!MAPS.some(m => m.id === choice.map)) choice.map = MAPS[0].id;
-setSound(choice.sound);
+setSound(choice.sound); setMusic(choice.music);
 export const save = () => store.set('choice', choice);
 export const flipSound = () => { choice.sound = !choice.sound; setSound(choice.sound); save(); };
 
@@ -37,8 +37,11 @@ export function settingRows(drawn: () => void, tips: { get: () => boolean; set: 
   const help = el('p', { class: 'fullhelp', role: 'status', hidden: true });
   const wide = flip('Full screen', 'Hides the browser around the game', full.on, async () => { const why = await full.toggle(); help.textContent = why ?? ''; help.hidden = !why; });
   full.watch(wide.row, wide.say);
+  // Music can only be heard with the sound on, so asking for it turns both on.
+  const sound = flip('Sound', 'Everything you hear, music too', () => choice.sound, () => { flipSound(); song.say(); }),
+    song = flip('Music', 'Builds when fighting starts', () => choice.music && choice.sound, () => { choice.music = !(choice.music && choice.sound); setMusic(choice.music); if (choice.music && !choice.sound) flipSound(); save(); sound.say(); });
   return [
-    flip('Sound', 'Effects and the hum of the place', () => choice.sound, flipSound).row,
+    sound.row, song.row,
     el('div', { class: 'set' }, el('span', {}, el('b', {}, 'Graphics'), note), seg),
     flip('Screen shake', 'Big blasts shake the view a little', () => choice.shake, () => { choice.shake = !choice.shake; save(); try { stage().shake = choice.shake; } catch { /* no 3D here */ } }).row,
     ...(full.needed() ? [wide.row, help] : []),

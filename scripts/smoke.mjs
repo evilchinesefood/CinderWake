@@ -37,9 +37,12 @@ async function phone(name, device, faction, part) {
     // Every switch in Settings has to change, say so, and still be there after a reload.
     await page.getByRole('button', { name: 'Settings' }).tap(); const flips = [];
     for (const n of ['Sound', 'Screen shake', 'Tips']) { const s = page.getByRole('switch', { name: n }), a = await s.getAttribute('aria-checked'); await s.tap(); flips.push(a === 'true' && (await s.getAttribute('aria-checked')) === 'false'); }
-    await page.getByRole('radio', { name: 'Auto' }).tap(); await shot('settings'); const kept = await g(() => { const c = JSON.parse(localStorage.getItem('cinderwake.choice')); return !c.sound && !c.shake && c.gfx === 'auto' && localStorage.getItem('cinderwake.tipsDone') === 'true'; });
+    // Music needs the sound on, so asking for it brings both back, and it says so.
+    const on = async n => (await page.getByRole('switch', { name: n }).getAttribute('aria-checked')) === 'true', hush = !(await on('Music')); await page.getByRole('switch', { name: 'Music' }).tap(); const both = await on('Music') && await on('Sound');
+    await page.getByRole('switch', { name: 'Music' }).tap(); check('Music follows Sound and has its own switch', hush && both && !(await on('Music')) && await on('Sound')); await page.getByRole('switch', { name: 'Sound' }).tap();
+    await page.getByRole('radio', { name: 'Auto' }).tap(); await shot('settings'); const kept = await g(() => { const c = JSON.parse(localStorage.getItem('cinderwake.choice')); return !c.sound && !c.music && !c.shake && c.gfx === 'auto' && localStorage.getItem('cinderwake.tipsDone') === 'true'; });
     check('settings change and are kept', flips.every(Boolean) && kept, `${flips} ${kept}`);
-    for (const n of ['Sound', 'Screen shake', 'Tips']) await page.getByRole('switch', { name: n }).tap(); await page.getByRole('radio', { name: 'Light' }).tap(); await page.getByRole('button', { name: 'Back' }).tap();
+    for (const n of ['Music', 'Screen shake', 'Tips']) await page.getByRole('switch', { name: n }).tap(); await page.getByRole('radio', { name: 'Light' }).tap(); await page.getByRole('button', { name: 'Back' }).tap();
     await page.getByRole('button', { name: 'How to play' }).tap(); await shot('help');
     const art = await g(() => ({ pics: document.querySelectorAll('.guide .pic').length, blank: [...document.querySelectorAll('.guide .pic')].filter(p => !p.children.length || p.innerHTML.includes('undefined') || p.innerHTML.includes('NaN')).length, beats: document.querySelectorAll('.beats li').length })); check('the guide has a picture for every step', art.pics >= 16 && !art.blank && art.beats === 5, JSON.stringify(art)); await page.getByRole('button', { name: 'Back' }).tap();
     check(`${name}: no errors`, !errors.length, errors.join(' | ')); await browser.close(); return;
@@ -104,8 +107,10 @@ async function phone(name, device, faction, part) {
     await again.tap(); await page.waitForTimeout(200); await g(() => { for (const b of game.world.buildings) b.queue.length = 0; for (let i = 0; i < 25; i++) game.tick(); }); check('Repeat switches off', (await busy()) === 0 && (await again.getAttribute('aria-pressed')) === 'false');
     await page.getByRole('button', { name: 'Pause' }).tap(); await shot('pause');
     await page.getByRole('button', { name: 'How to play' }).tap(); await shot('pause-help'); const read = await page.locator('.hud .guide .pic').count(); await page.locator('.hud .guide').getByRole('button', { name: 'Back' }).tap(); check('the guide opens during a match', read >= 16 && !(await page.locator('.hud .guide').isVisible()) && await g(() => game.paused));
-    await page.getByRole('button', { name: 'Leave match' }).tap(); check('leaving takes a second tap', await page.getByRole('button', { name: 'Tap again to leave' }).isVisible() && await g(() => game.paused));
-    await page.getByRole('button', { name: 'Resume' }).tap();
+    // Leaving is safe when the match could be saved. When the phone refuses to store it, leaving has to ask twice.
+    const easy = await page.getByRole('button', { name: 'Save and leave' }).isVisible(); await page.getByRole('button', { name: 'Resume' }).tap(); await g(() => { window.setItem = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new Error('full'); }; });
+    await page.getByRole('button', { name: 'Pause' }).tap(); await page.getByRole('button', { name: 'Leave match' }).tap(); check('leaving an unsaved match takes a second tap', easy && await page.getByRole('button', { name: 'Tap again to leave' }).isVisible() && await g(() => game.paused));
+    await g(() => { Storage.prototype.setItem = window.setItem; }); await page.getByRole('button', { name: 'Resume' }).tap();
     const hide = page.getByRole('button', { name: 'Hide tips' }); if (await hide.isVisible()) await hide.tap(); await page.getByRole('button', { name: 'Pause' }).tap(); const tips = page.getByRole('switch', { name: 'Tips' }), off = await tips.getAttribute('aria-checked'); await tips.tap(); check('the Tips switch follows the match', off === 'false' && (await tips.getAttribute('aria-checked')) === 'true' && await g(() => !document.querySelector('.tip').hidden)); await page.getByRole('button', { name: 'Resume' }).tap();
     await page.locator('.res').tap(); check('the numbers at the top explain themselves', /Cinder.*Ichor.*Army/s.test(await page.locator('.about').innerText())); await shot('about'); await page.locator('.about').tap(); check('and close again', !(await page.locator('.about').isVisible()));
   }
@@ -189,8 +194,35 @@ async function again() {
   const got = await page.evaluate(() => [game.world.teams.map(t => t.faction).join(), game.world.map.w > 0]);
   check('Play starts the match shown on the card', got[0] === 'choir,bloom' && got[1] && /Choir against the Bloom/.test(card) && /Hard/.test(card), `${got} (${card.replace(/\s+/g, ' ')})`); check('Play: no errors', !errors.length, errors.join(' | ')); await browser.close();
 }
+/** Leaving, closing the app, coming back, and what is written down about finished matches. */
+async function kept(name, device, map, title, level) {
+  const browser = await chromium.launch(), ctx = await browser.newContext({ ...device, deviceScaleFactor: 1 }), errors = []; let page;
+  const open = async () => { page = await ctx.newPage(); page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push(m.text())); await page.goto('http://localhost:4179/?debug'); await page.waitForSelector('.menu canvas.field'); };
+  const g = f => page.evaluate(f), tap = n => page.getByRole('button', { name: n, exact: true }).first().tap(), shot = async n => { if (fine) await page.screenshot({ path: `${out}/${name}-${n}.png` }); };
+  // What the player would notice missing: their squad, the view, every building, and the time on the clock.
+  const mark = () => g(() => { const w = game.world, c = game.r.cam, [x, y] = c.spot(); return { tick: w.tick, squad: game.squads[0].length, built: w.buildings.map(b => b.def.id).join(), at: [Math.round(x), Math.round(y)].join() }; });
+  await ctx.addInitScript(() => { if (!localStorage.getItem('cinderwake.choice')) { localStorage.setItem('cinderwake.choice', '{"mine":"bloom","theirs":"compact","gfx":"light","sound":false}'); localStorage.setItem('cinderwake.tipsDone', 'true'); } });
+  await open(); await tap('Change match'); const pics = await page.locator('.maps button').count(); await page.getByRole('radio', { name: title }).tap(); await page.getByRole('radio', { name: level }).tap(); await shot('setup'); await tap('Start match'); await page.waitForFunction(() => window.game);
+  check(`${name}: plays the map that was picked`, pics === 6 && (await g(() => game.world.map.def.id)) === map, `(${pics} maps)`);
+  await g(() => { game.world.teams[0].cinder = 900; for (let i = 0; i < 20 * 90; i++) game.tick(); game.squads[0] = game.world.units.filter(u => u.team === 0).map(u => u.id); game.look(30, 25); });
+  await tap('Pause'); const was = await mark(); await tap('Save and leave'); await page.waitForSelector('.home'); await shot('waiting');
+  // Closing the page is the real thing: nothing but what was written down is left.
+  await page.close(); await open(); const card = (await page.locator('.match.saved').innerText()).replace(/\s+/g, ' '); await tap('Resume'); await page.waitForFunction(() => window.game);
+  await tap('Pause'); const now = await mark(), late = now.tick - was.tick;
+  check(`${name}: a closed match comes back where it was`, late >= 0 && late < 100 && now.squad === was.squad && now.squad >= 6 && now.built === was.built && now.at === was.at && /1:3\d played/.test(card), `(${card}, ${late} ticks later, ${was.at} ${now.at})`);
+  // Nothing is lost by accident: a new match first asks about the one that is waiting.
+  await tap('Save and leave'); await page.waitForSelector('.home'); await tap('New match'); await tap('Start match'); const asks = await page.getByRole('button', { name: 'Drop saved match?' }).isVisible() && !(await page.locator('.hud').count()); await shot('drop'); await tap('Back'); check(`${name}: a new match asks before dropping the old one`, asks && await page.getByRole('button', { name: 'Resume' }).isVisible());
+  await tap('Resume'); await page.waitForSelector('.hud'); await g(() => { const w = game.world; for (const v of w.buildings.filter(b => b.team === 1 && b.def.role === 'core')) w.damage(null, 'siege', 1e5, v); });
+  await page.waitForSelector('.game.ending'); await page.waitForTimeout(1500); await page.touchscreen.tap(300, 150); await page.waitForSelector('.end'); await page.waitForTimeout(500); await shot('medals'); const won = await page.locator('.earned .badge').count();
+  const fit = await g(() => { const p = document.querySelector('.end .panel').getBoundingClientRect(); return p.top >= 0 && p.bottom <= innerHeight && p.left >= 0 && p.right <= innerWidth; });
+  check(`${name}: winning shows new medals, on screen`, won >= 2 && fit, `(${won})`);
+  await page.close(); await open(); const plain = !(await page.getByRole('button', { name: 'Resume' }).count()); await tap('Record'); await shot('record');
+  const page1 = await page.locator('.record').innerText(), got = await page.locator('.medals .got').count(); check(`${name}: the record remembers it`, plain && got === won && /1\s*match\b/.test(page1) && /1 of 1/.test(page1), `(${got} medals)`);
+  check(`${name}: no errors`, !errors.length, errors.join(' | ')); await browser.close();
+}
 await Promise.all([
   again(),
+  kept('large map', D['iPhone 15 landscape'], 'yards', /^Breaker Yards/, 'Normal'), kept('ice map', small, 'whitefall', /^Whitefall/, 'Hard'),
   phone('menu', D['iPhone 15 landscape'], null, 'menu'),
   phone('controls', D['iPhone 15 landscape'], /Compact/, 1),
   phone('combat', D['iPhone 15 landscape'], /Compact/, 2),

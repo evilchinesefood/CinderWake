@@ -16,10 +16,6 @@ import type { Terrain } from './terrain.ts';
 const W = 40, H = 44, CX = 21, CZ = 19;
 /** Where the single unit on the faction screen stands. */
 const PX = 12, PZ = 25;
-/** Horizon and upper sky for each kind of ground. */
-const SKY: Record<Biome['kind'], [string, string, string]> = { 0: ['#46190f', '#090507', '#ff7a38'], 1: ['#6e5b42', '#14151a', '#ffdfae'], 2: ['#22383b', '#04080a', '#a8d8d6'] };
-/** The same three colors in rough weather. */
-const WILDSKY: Record<1 | 2 | 3, [string, string, string]> = { 1: ['#74280f', '#130605', '#ff8a3a'], 2: ['#8c6c40', '#2c2318', '#ffd79a'], 3: ['#122031', '#03060b', '#86acd0'] };
 interface Actor { id: string; x: number; z: number; yaw: number; h: number; k: number; phase: number; roam: number }
 
 export class Diorama {
@@ -54,8 +50,8 @@ c+=lo*smoothstep(.5,.72,cl)*exp(-y*4.)*.7;gl_FragColor=vec4(c,1.);}` });
     if (place !== this.map) {
       this.map = place; const b = (this.bio = biomeOf(map, storm)); this.land?.mesh.removeFromParent(); this.land?.dispose();
       const walls: [number, number, number, number][] = [[5, 5.5, 6, 2.6], [20, 3, 7, 2.2], [35, 6, 6, 3], [39, 17, 2.4, 4], [1, 17, 2.6, 3.4]], def = { ...MAPS[0], id: map, w: W, h: H, start: [CX, CZ] as [number, number], walls, nodes: [], wells: [] };
-      this.land = makeTerrain(this.s.gl, buildMap(def), b); this.s.scene.add(this.land.mesh); this.fx.height = this.land.height; this.fx.air = b.air; this.fx.mist = b.mist; this.fx.storm = b.storm; this.s.mood(b);
-      const [lo, hi, sun] = b.storm ? WILDSKY[b.storm] : SKY[b.kind]; this.dish.uniforms.lo.value.copy(lin(lo)); this.dish.uniforms.hi.value.copy(lin(hi)); this.dish.uniforms.sun.value.copy(lin(sun)); shared.uHazeC.value.copy(lin(lo)); this.s.gl.setClearColor(lo, 1);
+      this.land = makeTerrain(this.s.gl, buildMap(def), b); this.s.scene.add(this.land.mesh); this.fx.height = this.land.height; this.fx.air = b.air; this.fx.mist = b.mist; this.fx.storm = b.storm; if (b.blown) this.fx.blown = b.blown[0]; this.s.mood(b);
+      const [lo, hi, sun] = b.heaven; this.dish.uniforms.lo.value.copy(lin(lo)); this.dish.uniforms.hi.value.copy(lin(hi)); this.dish.uniforms.sun.value.copy(lin(sun)); shared.uHazeC.value.copy(lin(lo)); this.s.gl.setClearColor(lo, 1);
     }
     this.f = f; const B = (r: Parameters<typeof buildingFor>[1], x: number, z: number, yaw: number): Actor => { const id = buildingFor(f, r).id; return { id, x: CX + x, z: CZ + z, yaw, h: 0, k: this.s.scale(id), phase: x, roam: 0 }; };
     const U = (r: Parameters<typeof unitFor>[1], x: number, z: number, yaw = 2.2): Actor => { const id = unitFor(f, r).id; return { id, x: CX + x, z: CZ + z, yaw, h: r === 'flyer' ? 2.3 : 0, k: this.s.scale(id) * 1.15, phase: x * 3 + z, roam: r === 'flyer' ? 1 : 0 }; };
