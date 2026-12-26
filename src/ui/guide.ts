@@ -37,7 +37,7 @@ const PAGES: [string, [string, string, string][]][] = [
     ['look', 'Look around', 'Drag with one finger.'], ['zoom', 'Zoom', 'Pinch with two fingers.'], ['map', 'Jump', 'Tap the small map.'],
   ]],
   ['Command your army', [
-    ['pick', 'Select', 'Tap a unit. Tap twice to take all of that kind on screen.'],
+    ['pick', 'Select', 'Tap a unit. Tap it twice to take every one of that kind, wherever they are.'],
     ['box', 'Select a group', 'Hold still until a box appears, then drag.'],
     ['send', 'Send everyone', 'Drag from Army onto the ground, an enemy or the small map. Go back to the buttons to cancel.'],
     ['go', 'Advance', 'Tap the ground. Units fight what they meet on the way.'],
@@ -48,7 +48,7 @@ const PAGES: [string, [string, string, string][]][] = [
   ['Build your base', [
     ['train', 'Train', 'Tap a card. Orders go to your least busy building. Hold a card to read about the unit.'],
     ['repeat', 'Repeat', 'Keeps making a unit until you tap it again. Workers pause when there are enough.'],
-    ['rally', 'Gather point', 'Tap a building, then the ground. New units go there.'],
+    ['rally', 'Gather point', 'Tap a building, then the ground. New units go there. It works while the building is still going up. Tap the building twice to set all of that kind at once.'],
     ['well', 'Ichor', 'Build a pump on a blue well. Strong units and upgrades need it.'],
     ['grow', 'Grow', 'Workers dig cinder by themselves. A second core at another field brings more.'],
     ['win', 'Win', 'Destroy every enemy core before you lose yours.'],

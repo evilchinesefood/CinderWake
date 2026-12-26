@@ -6,6 +6,7 @@ export interface Biome {
   /** What shines out of the cracks. Fire when left out. */ glow?: [number, number, number];
   /** Ground from dark to light, a third color drifting through it, and bare cliff rock. Linear light. */
   lo: [number, number, number]; hi: [number, number, number]; drift: [number, number, number]; rock: [number, number, number];
+  /** Light at the bottom of a chasm. */ deep?: [number, number, number]; /** Radius of the stone rings set into the middle of an arena. */ ring?: number;
   sun: string; sunK: number; sky: string; under: string; skyK: number; warm: string; warmK: number;
   fog: string; grade: [number, number, number]; heat: number;
   /** Loose bits in the air: color, brightness, how much they glow, size, how many, and wind. */
@@ -61,6 +62,20 @@ export const BIOMES: Record<string, Biome> = {
     air: { color: '#cda58c', k: 0.5, add: 0, size: 0.75, rate: 15, wind: [1.1, 0.04, 0.2] }, mist: ['#80584a', 0.11],
     high: ['gantry', 'tank', 'keel'], edge: ['keel', 'gantry', 'hulk', 'tank'], stone: 2, mini: ['#36261f', '#8d6a58'], heaven: ['#5c3222', '#0f0a0c', '#ffc08a'],
   },
+  // The crust split here and never closed. Violet slate on both sides of a very long drop.
+  span: {
+    kind: 1, lo: [0.04, 0.038, 0.056], hi: [0.118, 0.112, 0.15], drift: [0.078, 0.066, 0.118], rock: [0.105, 0.096, 0.138], deep: [0.24, 0.13, 0.85],
+    sun: '#efe6ff', sunK: 3.2, sky: '#a3a4d6', under: '#3f3560', skyK: 1.7, warm: '#c9a0ff', warmK: 0.55, fog: '#08070d', grade: [1, 0.99, 1.04], heat: 0,
+    air: { color: '#b9b0e6', k: 0.7, add: 0.4, size: 0.65, rate: 15, wind: [0.8, 0.22, 0.12] }, mist: ['#6f659c', 0.12],
+    high: ['spike', 'pylon', 'spike'], edge: ['spike', 'pylon', 'hulk', 'spike'], stone: 0, mini: ['#2c2a3a', '#7c769c'], heaven: ['#3d3460', '#0a0812', '#d8c4ff'],
+  },
+  // A fighting ground older than the war: gold sand, black stone, lamps that still burn.
+  ring: {
+    kind: 1, lo: [0.088, 0.06, 0.026], hi: [0.205, 0.148, 0.068], drift: [0.15, 0.088, 0.036], rock: [0.058, 0.052, 0.056], ring: 13,
+    sun: '#ffeecb', sunK: 3.3, sky: '#b4b2c0', under: '#6a4a26', skyK: 1.4, warm: '#ffb85c', warmK: 0.7, fog: '#0c0906', grade: [1.04, 1, 0.94], heat: 0,
+    air: { color: '#e0b870', k: 0.6, add: 0.1, size: 0.7, rate: 14, wind: [0.7, 0.06, 0.2] }, mist: ['#94703c', 0.09],
+    high: ['mast', 'column', 'obelisk'], edge: ['obelisk', 'column', 'hulk', 'mast'], stone: 0, mini: ['#4b3a1f', '#1d191a'], heaven: ['#6e4a1c', '#120d0b', '#ffd68a'],
+  },
 };
 /** The other version of each map. It changes how the place looks and sounds, never how it plays. */
 export const WILD: Record<string, { name: string } & Partial<Biome>> = {
@@ -87,6 +102,14 @@ export const WILD: Record<string, { name: string } & Partial<Biome>> = {
   yards: {
     name: 'Rust storm', storm: 2, sun: '#ffb98a', sunK: 2.9, sky: '#c08a72', under: '#7a4630', skyK: 1.55, warm: '#ff8a50', warmK: 0.8, fog: '#150906', grade: [1.08, 0.98, 0.9],
     air: { color: '#d89070', k: 0.6, add: 0, size: 0.9, rate: 44, wind: [6.5, 0.05, 1.5] }, mist: ['#9c5a40', 0.18], mini: ['#45281e', '#a06a50'], veil: ['#a35a3a', 0.23], blown: ['#e09a74', [0.24, 0.125, 0.075]], heaven: ['#7c3c22', '#24120c', '#ffb07a'],
+  },
+  span: {
+    name: 'Gale', storm: 2, sun: '#cfc4f0', sunK: 2.7, sky: '#a9a2d0', under: '#544a7a', skyK: 1.65, warm: '#b48cff', warmK: 0.75, fog: '#0d0b16', grade: [0.98, 0.98, 1.08], deep: [0.36, 0.2, 1.25],
+    air: { color: '#cfc6f2', k: 0.65, add: 0.1, size: 0.85, rate: 46, wind: [6.5, 0.3, 1.2] }, mist: ['#8a80b8', 0.18], mini: ['#3a3650', '#8f88b4'], veil: ['#8a7fb8', 0.2], blown: ['#d6ccf6', [0.2, 0.185, 0.27]], heaven: ['#5c5088', '#181428', '#e6d8ff'],
+  },
+  ring: {
+    name: 'Sandstorm', storm: 2, sun: '#ffcf86', sunK: 2.9, sky: '#c8a468', under: '#8a622e', skyK: 1.55, warm: '#ffa648', warmK: 0.8, fog: '#170f06', grade: [1.08, 0.99, 0.87],
+    air: { color: '#edc070', k: 0.6, add: 0, size: 0.9, rate: 44, wind: [6, 0.05, 1.6] }, mist: ['#b8863c', 0.18], mini: ['#5a431f', '#2a2220'], veil: ['#c08a3c', 0.23], blown: ['#f0c67c', [0.31, 0.21, 0.09]], heaven: ['#94642a', '#2a1c0e', '#ffdc96'],
   },
 };
 export const biomeOf = (id: string, storm = false): Biome => { const b = BIOMES[id] ?? BIOMES.throat, w = WILD[id]; return storm && w ? { ...b, ...w } : b; };

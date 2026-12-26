@@ -2,6 +2,7 @@ import { FACTIONS, FACTION_IDS, ROLE_NAME, STRONG_VS, TICK, UNITS, unitsOf } fro
 import type { FactionId } from '../sim/data.ts';
 import type { Level } from '../sim/ai.ts';
 import { MAPS, buildMap } from '../sim/map.ts';
+import { GAP } from '../render/palette.ts';
 import type { MapData } from '../sim/map.ts';
 import { WILD, biomeOf } from '../render/biome.ts';
 import { Diorama } from '../render/diorama.ts';
@@ -127,6 +128,8 @@ export function showMenu(host: HTMLElement, start: (s: MatchSetup) => void, resu
         el('div', { class: 'seg' }, el('small', {}, 'Map', el('i', {}, `${map.name}, ${size(map).toLowerCase()}`)), el('div', { class: 'maps', role: 'radiogroup', 'aria-label': 'Map' }, ...MAPS.map(m => el('button', { type: 'button', role: 'radio', 'aria-checked': String(m.id === choice.map), 'aria-label': `${m.name}, ${size(m).toLowerCase()}`, onclick: () => { choice.map = m.id; save(); play('tap'); scene?.set(choice.mine, m.id, choice.storm); draw(); } }, mapThumb(m.id, choice.storm))))),
         el('div', { class: 'brief' }, mapThumb(choice.map, choice.storm), el('div', {}, el('p', {}, map.blurb),
           seg('Weather', [['calm', 'Calm'], ['wild', WILD[map.id].name]], choice.storm ? 'wild' : 'calm', v => { choice.storm = v === 'wild'; scene?.set(choice.mine, choice.map, choice.storm); }, null))));
+      // The row of maps can be wider than the screen. The one that is picked stays in view.
+      const on = opts.querySelector<HTMLElement>('.maps [aria-checked=true]')!, row = on.parentElement!; row.scrollLeft = on.offsetLeft - row.offsetLeft - (row.clientWidth - on.offsetWidth) / 2;
     };
     draw();
     // Only one match can wait at a time, so starting another one over it takes a second tap.
@@ -177,7 +180,7 @@ const layouts = new Map<string, MapData>();
 function mapThumb(id: string, storm: boolean) {
   const m = layouts.get(id) ?? buildMap(MAPS.find(v => v.id === id)!); layouts.set(id, m); const cv = el('canvas', { width: m.w * 3, height: m.h * 3 }), c = cv.getContext('2d')!;
   const [low, high] = biomeOf(id, storm).mini; c.scale(3, 3); c.fillStyle = low; c.fillRect(0, 0, m.w, m.h); c.fillStyle = high;
-  m.wall.forEach((v, i) => { if (v) c.fillRect(i % m.w, Math.floor(i / m.w), 1, 1); });
+  m.wall.forEach((v, i) => { if (v || m.deck[i]) { c.fillStyle = m.gap[i] ? GAP : high; c.fillRect(i % m.w, Math.floor(i / m.w), 1, 1); } });
   c.fillStyle = '#ff7a3d'; for (const [x, y] of m.nodes) c.fillRect(x, y, 1, 1);
   c.fillStyle = '#5b8cff'; for (const [x, y] of m.wells) c.fillRect(x - 1, y - 1, 2, 2);
   m.starts.forEach(([x, y], i) => { c.fillStyle = i ? '#ff4d5e' : '#5ce1ff'; c.fillRect(x - 1.5, y - 1.5, 3, 3); });

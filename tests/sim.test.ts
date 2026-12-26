@@ -35,6 +35,7 @@ describe.each(MAPS)('map $id', def => {
     const n = m.w * m.h;
     for (let i = 0; i < n; i++) expect(m.wall[i]).toBe(m.wall[n - 1 - i]);
     expect(m.starts).toHaveLength(2);
+    const [a, b] = new World(def, ['compact', 'compact'], 1).buildings; expect([a.x + b.x, a.y + b.y]).toEqual([m.w, m.h]);
     expect(m.nodes.length % 2).toBe(0);
   });
   it('keeps every base, field and well reachable and off the walls', () => {
@@ -43,6 +44,21 @@ describe.each(MAPS)('map $id', def => {
     for (const [x, y] of [...m.starts, ...m.nodes, ...m.wells]) expect(open(x, y)).toBe(true);
     for (const [x, y] of m.nodes) expect(m.wall[y * m.w + x]).toBe(0);
     for (const [x, y] of m.wells) for (const [i, j] of [[0, 0], [-1, 0], [0, -1], [-1, -1]]) expect(m.wall[(y + j) * m.w + x + i]).toBe(0);
+  });
+});
+
+describe('chasms and bridges', () => {
+  const def = MAPS.find(m => m.id === 'span')!, over = (x: number, y: number) => ({ x: def.w / 2 + x, y: def.h / 2 + y });
+  it('lets ground units over the bridge but not over the drop, and flyers over both', () => {
+    const w = new World(def, ['compact', 'compact'], 1), a = over(-6, 0), b = over(6, 0), low = over(-6, 9), far = over(6, 9);
+    const walk = add(w, 0, 'breaker', a.x, a.y), fly = add(w, 0, 'gallows', low.x, low.y), stop = add(w, 0, 'breaker', low.x, low.y); // This one has to go round by the bridge.
+    w.issue(0, { t: 'move', ids: [walk.id], x: b.x, y: b.y, run: true }); w.issue(0, { t: 'move', ids: [fly.id, stop.id], x: far.x, y: far.y, run: true });
+    let fell = false, bridged = false; for (let i = 0; i < 6 * TICK; i++) { w.step(); for (const u of [walk, stop]) fell ||= !!w.map.gap[w.cell(u.x, u.y)]; bridged ||= !!w.map.deck[w.cell(stop.x, stop.y)]; }
+    expect(fell).toBe(false); expect(dist(walk.x, walk.y, b.x, b.y)).toBeLessThan(1.5); expect(dist(fly.x, fly.y, far.x, far.y)).toBeLessThan(2); expect(bridged).toBe(true);
+  });
+  it('refuses buildings on the bridge, so it cannot be walled off', () => {
+    const w = new World(def, ['compact', 'compact'], 1), d = buildingFor('compact', 'turret'), at = over(0, 0), side = over(-9, 0); w.teams[0].explored.fill(1);
+    expect(w.canPlace(0, d, Math.floor(at.x), Math.floor(at.y))).toBe(false); expect(w.canPlace(0, d, Math.floor(side.x), Math.floor(side.y))).toBe(true);
   });
 });
 
@@ -72,6 +88,17 @@ describe('economy', () => {
     const hall = w.buildings.find(b => b.def === d)!;
     expect(w.issue(0, { t: 'cancel', building: hall.id })).toBeNull();
     expect(w.teams[0].cinder).toBe(cash);
+  });
+  it('keeps a gather point set while the building was still going up', () => {
+    const w = world(), c = core(w), d = buildingFor('compact', 'hall'); w.teams[0].cinder = 5000;
+    let b: ReturnType<typeof core> | undefined;
+    for (let r = 4; r < 9 && !b; r++) for (let a = 0; a < 6.28 && !b; a += 0.4) if (w.issue(0, { t: 'build', def: d.id, cx: Math.round(c.cx + Math.cos(a) * r), cy: Math.round(c.cy + Math.sin(a) * r) }) === null) b = w.buildings.find(v => v.def === d);
+    expect(b?.done).toBe(false); const at: [number, number] = [c.x + 5, c.y - 5];
+    expect(w.issue(0, { t: 'rally', building: b!.id, x: at[0], y: at[1] })).toBeNull();
+    for (let i = 0; i < 90 * TICK && !b!.done; i++) w.step();
+    expect(b!.done).toBe(true); expect(b!.rally).toEqual(at);
+    w.issue(0, { t: 'train', building: b!.id, unit: unitFor('compact', 'front').id }); run(w, 40);
+    const u = own(w).find(v => v.def.role === 'front')!; expect(dist(u.x, u.y, at[0], at[1])).toBeLessThan(2);
   });
   it('spreads training across buildings, nearest the rally point first', () => {
     const w = world(), d = buildingFor('compact', 'hall'), c = core(w); w.teams[0].cinder = 5000;
@@ -183,6 +210,17 @@ describe('faction traits', () => {
   });
 });
 
+describe('computer player', () => {
+  it.each(FACTION_IDS)('%s saves its ichor for the forge instead of spending it on raiders', f => {
+    for (const seed of [500, 631, 762, 893]) {
+      const w = world(f, f, seed), a = [new AI(w, 0, 'hard', seed), new AI(w, 1, 'hard', seed + 1)];
+      const built = () => w.buildings.some(b => b.team === 0 && b.def.role === 'forge');
+      while (!built() && w.tick < 200 * TICK) { a.forEach(v => v.step()); w.step(); }
+      expect(w.tick / TICK).toBeLessThan(125);
+    }
+  });
+});
+
 describe('running dry', () => {
   it('sifts a little cinder from the ash once a core has no field left, and only then', () => {
     const w = world(), t = w.teams[0]; w.units = w.units.filter(u => u.team !== 0);
@@ -211,6 +249,10 @@ describe('determinism', () => {
     const d = JSON.parse(JSON.stringify(world().save()));
     expect(() => World.load(d, MAPS[1])).toThrow(); expect(() => World.load({ ...d, wall: '0.1' }, MAPS[0])).toThrow();
     d.units[0].def = 'gone'; expect(() => World.load(d, MAPS[0])).toThrow();
+  });
+  it('brings a unit saved with more health than it can have now down to its limit', () => {
+    const d = JSON.parse(JSON.stringify(world().save())); d.units[0].hp = 999;
+    const w = World.load(d, MAPS[0]); expect(w.units[0].hp).toBe(w.units[0].def.hp);
   });
   it('starts each faction with its own worker', () => { for (const f of FACTION_IDS) expect(own(world(f, 'compact')).every(u => u.def === unitFor(f, 'worker'))).toBe(true); });
 });

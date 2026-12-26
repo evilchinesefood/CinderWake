@@ -8,7 +8,7 @@ import { biomeOf } from './biome.ts';
 import type { Biome } from './biome.ts';
 import { Camera, VIEW } from './camera.ts';
 import { Fx, lin } from './fx.ts';
-import { FIRE, FOE, FRIEND, GOLD, ICHOR, ORE, PAINT, rgba } from './palette.ts';
+import { FIRE, FOE, FRIEND, GAP, GOLD, ICHOR, ORE, PAINT, rgba } from './palette.ts';
 import { Prints } from './prints.ts';
 import { stage } from './stage.ts';
 import type { Stage } from './stage.ts';
@@ -66,18 +66,20 @@ export class Renderer {
     this.fogA = new Float32Array(w * h).fill(1); this.mireA = [new Float32Array(w * h), new Float32Array(w * h)]; this.claims = [new Float32Array(w * h), new Float32Array(w * h)];
     this.fog.width = this.miniBase.width = w; this.fog.height = this.miniBase.height = h; this.fogPx = new ImageData(w, h);
     const m = this.miniBase.getContext('2d')!; m.fillStyle = this.bio.mini[0]; m.fillRect(0, 0, w, h); m.fillStyle = this.bio.mini[1]; for (let i = 0; i < w * h; i++) if (world.map.wall[i]) m.fillRect(i % w, (i / w) | 0, 1, 1);
+    for (let i = 0; i < w * h; i++) if (world.map.gap[i] || world.map.deck[i]) { m.fillStyle = world.map.gap[i] ? GAP : this.bio.mini[1]; m.fillRect(i % w, (i / w) | 0, 1, 1); }
     this.scatter(); for (let i = 0; i < 40; i++) this.sight(0.1);
   }
   /** Loose stone. Anything big enough to look solid sits on ground that already is. */
   private scatter() {
-    const { w, h, wall } = this.world.map;
+    const { w, h, wall, gap, deck } = this.world.map;
     const many = Math.round((520 * (w + RIM * 2) * (h + RIM * 2)) / 7300); for (let i = 0; i < many; i++) {
-      const x = -RIM + spot(i) * (w + RIM * 2), z = -RIM + spot(i + 0.5) * (h + RIM * 2), cx = Math.floor(x), cy = Math.floor(z), off = cx < 0 || cy < 0 || cx >= w || cy >= h, solid = off || wall[cy * w + cx];
+      const x = -RIM + spot(i) * (w + RIM * 2), z = -RIM + spot(i + 0.5) * (h + RIM * 2), cx = Math.floor(x), cy = Math.floor(z), off = cx < 0 || cy < 0 || cx >= w || cy >= h, solid = off || wall[cy * w + cx]; if (!off && (gap[cy * w + cx] || deck[cy * w + cx])) continue;
       const r = solid ? 0.12 + spot(i + 0.2) ** 2 * 0.5 : 0.04 + spot(i + 0.2) ** 3 * 0.11; if (!solid && spot(i + 0.7) > 0.7) continue;
       this.rocks.push({ x, z, r, y: this.land.height(x, z) + r * 0.1, a: spot(i + 0.9) * 6.28, k: (i % 4) + this.bio.stone * 10 });
     }
     // Big scenery stands only where nobody can walk: on the walls, and past the far edges.
     const set = (name: string, i: number, x: number, z: number, r: number) => this.props.push({ name, seed: i % 3, x, z, r, y: this.land.height(x, z) - 0.06, a: ['ribs', 'pipes', 'hulk', 'keel'].includes(name) ? (spot(i + 0.31) - 0.5) * 1.3 + (spot(i + 0.4) > 0.5 ? 3.14 : 0) : spot(i + 0.31) * 6.28 });
+    const seen = new Set<string>(); for (const [x, y] of this.world.map.def.decks ?? []) for (const [bx, by] of [[x, y], [w - x, h - y]]) { if (!seen.has(`${bx},${by}`)) this.props.push({ name: 'bridge', seed: 0, x: bx, z: by, r: 1, y: 0, a: 0 }); seen.add(`${bx},${by}`); }
     let n = 0;
     for (const [wx, wy, rx, ry] of this.world.map.def.walls) for (const [ex, ey] of [[wx, wy], [w - wx, h - wy]]) {
       const count = Math.max(1, Math.round((rx * ry) / 4.2));
@@ -254,7 +256,7 @@ export class Renderer {
 
     for (const r of this.rocks) if (on(r.x, r.z)) this.batch('rock', 'compact', false, r.k).put(r.x, r.y, r.z, r.a, r.r, { phase: r.k });
     for (const o of w.wells) if (on(o.x, o.y, 1) && ex[w.cell(o.x, o.y)]) { this.batch('well').put(o.x, 0, o.y, 0, 0.98); fx.mark('glow', o.x, o.y, 2.1, lin(ICHOR), 0.26 + 0.08 * Math.sin(now * 1.8 + o.x), 1); }
-    for (const p of this.props) if (on(p.x, p.z, 5)) { this.batch(p.name, 'compact', false, p.seed).put(p.x, p.y, p.z, p.a, p.r, { phase: p.seed }); if (p.name === 'vent' && Math.random() < dt * 1.6) { fx.smoke(p.x, p.y + 0.9 * p.r, p.z); if (Math.random() < 0.6) fx.spark(p.x, p.y + 0.8 * p.r, p.z, '#ff7a26'); } if (p.name === 'vent' && this.bio.storm === 1 && Math.random() < dt * (this.sky.t < 3 ? 60 : 12)) fx.spew(p.x, p.y + 0.9 * p.r, p.z); }
+    for (const p of this.props) if (on(p.x, p.z, p.name === 'bridge' ? 9 : 5)) { this.batch(p.name, 'compact', false, p.seed).put(p.x, p.y, p.z, p.a, p.r, { phase: p.seed }); if (p.name === 'vent' && Math.random() < dt * 1.6) { fx.smoke(p.x, p.y + 0.9 * p.r, p.z); if (Math.random() < 0.6) fx.spark(p.x, p.y + 0.8 * p.r, p.z, '#ff7a26'); } if (p.name === 'vent' && this.bio.storm === 1 && Math.random() < dt * (this.sky.t < 3 ? 60 : 12)) fx.spew(p.x, p.y + 0.9 * p.r, p.z); }
     this.remains(dt, on); if (lit) fx.haze(cam.x, cam.y, Math.max(cam.vw, cam.vh) / cam.zoom);
     for (const n of w.nodes) if (on(n.x, n.y) && ex[w.cell(n.x, n.y)]) { const k = 0.55 + 0.45 * (n.amount / n.max); this.batch('cinder').put(n.x, 0, n.y, n.id * 1.7, k * 1.25, { phase: n.id % 9 }); fx.mark('glow', n.x, n.y, 1.25, lin('#ff5414'), 0.16 * k, 1); }
 

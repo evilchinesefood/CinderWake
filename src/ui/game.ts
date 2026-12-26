@@ -18,7 +18,7 @@ import type { Medal } from './record.ts';
 import { button, settingRows } from './settings.ts';
 import { clock, el, glyph, press, store } from './dom.ts';
 import type { Drag } from './dom.ts';
-import { attachInput } from './input.ts';
+import { DOUBLE, attachInput } from './input.ts';
 
 export interface MatchSetup { mine: FactionId; theirs: FactionId; level: Level; map: MapDef; /** The map's rough-weather version. Looks and sound only. */ storm?: boolean; seed: number }
 export interface MatchResult { won: boolean; time: number; stats: World['teams'][0]['stats']; level: Level; /** What this match earned. */ medals: Medal[]; best: boolean }
@@ -39,6 +39,7 @@ export class Game {
   private ui: Record<string, HTMLElement> = {}; private mini: HTMLCanvasElement; private squadBtns: HTMLElement[] = [];
   private onExit: (r: MatchResult | null) => void; private lastAll = 0; private homeAt = 0; private jump: [number, number] | null = null; private open: 'train' | 'build' | null = null; private lastSquad = [0, 0, 0]; private selKey = '';
   /** Enemy fighters seen and not yet known dead. */ private foes = new Map<number, UnitDef>(); private finger: [number, number] = [0, 0]; private loose = false;
+  /** What the last tap picked, an order that waits to see whether a second tap follows, and until when a stray third tap is ignored. */ private hit = 0; private later = 0; private held: (() => void) | null = null; private calm = 0;
   private setup: MatchSetup; /** When the match was last written down, and whether that worked. */ private savedAt = 0; private safe = false; private result: MatchResult | null = null;
   /** How hard the fighting in view is, 0 to 1. The music follows it. */ private fury = 0;
   private keys = (e: KeyboardEvent) => this.key(e);
@@ -84,7 +85,7 @@ export class Game {
     this.raf = requestAnimationFrame(this.frame);
   }
   destroy() {
-    cancelAnimationFrame(this.raf); this.detach(); this.ro.disconnect(); ambience(false);
+    cancelAnimationFrame(this.raf); clearTimeout(this.later); this.detach(); this.ro.disconnect(); ambience(false);
     removeEventListener('keydown', this.keys); document.removeEventListener('visibilitychange', this.vis); removeEventListener('pagehide', this.away);
     this.r.dispose(); this.root.remove();
   }
@@ -173,6 +174,8 @@ export class Game {
   // ---------------------------------------------------------------- commands
 
   private do(c: Command, sound: 'order' | 'tap' = 'order'): boolean {
+    // A newer order to the group replaces one that is still waiting.
+    if (c.t === 'move' || c.t === 'attack' || c.t === 'gather' || c.t === 'assist') this.held = null;
     const err = this.world.issue(ME, c);
     if (err) { this.toast(err === 'Army cap reached' ? 'No room for more units. Tap the numbers at the top to see why.' : err, err === 'Army cap reached' ? 3 : undefined); this.lack(err); play('deny'); return false; }
     play(sound); return true;
@@ -194,12 +197,16 @@ export class Game {
     for (const id of this.view.selected) { const e = this.world.byId.get(id); if (e?.kind === 'unit') out.push(e); }
     return out;
   }
-  private pickedBuilding(): Building | null {
-    for (const id of this.view.selected) { const e = this.world.byId.get(id); if (e?.kind === 'building') return e; }
-    return null;
-  }
+  private pickedBuildings(): Building[] { return [...this.view.selected].map(id => this.world.byId.get(id)).filter((e): e is Building => e?.kind === 'building'); }
   private army() { return this.world.units.filter(u => u.team === ME && u.def.role !== 'worker'); }
-  select(ids: number[]) { this.view.selected.clear(); for (const i of ids) this.view.selected.add(i); this.updateHud(); }
+  /** Takes every unit or building of the same kind, wherever they are. The one that was tapped comes first. */
+  private alike(e: Entity) {
+    const all: Entity[] = e.kind === 'unit' ? this.world.units : this.world.buildings;
+    this.held = null; this.select([e.id, ...all.filter(v => v !== e && v.team === ME && v.def === e.def).map(v => v.id)]); this.calm = performance.now() + DOUBLE; play('tap');
+  }
+  /** Gives the waiting order now, before anything else changes. */
+  private flush() { clearTimeout(this.later); const f = this.held; this.held = null; if (f && !this.ended) f(); }
+  select(ids: number[]) { this.flush(); this.view.selected.clear(); for (const i of ids) this.view.selected.add(i); this.updateHud(); }
 
   private onScreen(x: number, y: number, h = 0) { const c = this.r.cam, [sx, sy] = c.toScreen(x, y, h); return sx > 0 && sy > 0 && sx < c.vw && sy < c.vh; }
 
@@ -211,9 +218,11 @@ export class Game {
       const [ux, uy] = cam.toScreen(u.x, u.y, this.r.lift(u)), d = dist(sx, sy, ux, uy) - u.def.radius * cam.zoom * 1.15 - px;
       if (d < 0 && d < bd) { bd = d; best = u; }
     }
+    // A unit that merely stands beside your building must not catch a tap that landed on the building.
+    const near = mine && best && bd > -px ? best : null; if (near) best = null;
     // Buildings stand up off the map, so a tap on a wall or roof counts too.
     if (!best) for (const h of [0, 0.7]) { const [bx, by] = cam.toWorld(sx, sy, h); for (const b of w.buildings) if (!best && (b.team === ME) === mine && (mine || w.canSee(ME, b)) && Math.abs(bx - b.x) < b.def.size / 2 && Math.abs(by - b.y) < b.def.size / 2) best = b; }
-    return best;
+    return best ?? near;
   }
   private strike(ids: number[], foe: Entity) { if (this.do({ t: 'attack', ids, target: foe.id })) this.r.fx.ping(foe.x, foe.y, FOE, 1.3); }
 
@@ -256,29 +265,32 @@ export class Game {
     if (this.ended) return;
     const [x, y] = this.r.cam.toWorld(sx, sy), w = this.world;
     if (this.view.ghost) { this.moveGhost(x, y); play('tap'); return; }
+    // The second tap means whatever the first one picked, even if that has walked on since.
+    const first = dbl ? w.byId.get(this.hit) : undefined; this.hit = 0; if (first) { this.alike(first); return; }
     const some = this.picked().length > 0;
     if (some) { const foe = this.under(sx, sy, false, 16); if (foe) { this.strike([...this.view.selected], foe); return; } }
     // With an army selected, near misses should give an order, not grab one unit.
-    const own = this.under(sx, sy, true, some ? 3 : 18);
+    const own = this.under(sx, sy, true, some ? 3 : 18); if (own && performance.now() < this.calm) return; if (own) this.hit = own.id;
     // Units crowd the spot they were sent to, so tapping one that is already selected orders the ground beneath it.
     if (own && !(own.kind === 'unit' && this.view.selected.size > 1 && this.view.selected.has(own.id))) {
       const workers = this.picked().filter(u => u.def.role === 'worker').map(u => u.id);
       if (own.kind === 'building' && workers.length && (!own.done || own.hp < own.def.hp)) { this.do({ t: 'assist', ids: workers, building: own.id }); return; }
-      if (dbl && own.kind === 'unit') {
-        this.select(w.units.filter(u => u.team === ME && u.def === own.def && this.onScreen(u.x, u.y)).map(u => u.id));
-      } else this.select([own.id]);
-      play('tap'); return;
+      this.select([own.id]); play('tap'); return;
     }
+    // That order waits a moment, because a second tap would mean all of this kind instead.
+    if (own) { this.flush(); this.held = () => this.order(x, y, false); this.later = window.setTimeout(() => this.flush(), DOUBLE + 20); return; }
     this.order(x, y, dbl);
   }
   private order(x: number, y: number, run: boolean) {
-    const us = this.picked(), b = this.pickedBuilding(), w = this.world;
+    const us = this.picked(), bs = this.pickedBuildings(), w = this.world;
     if (us.length) {
       const node = w.nodes.find(n => dist(n.x, n.y, x, y) < 0.9), workers = us.filter(u => u.def.role === 'worker');
       if (node && workers.length === us.length) { if (this.do({ t: 'gather', ids: us.map(u => u.id), node: node.id })) this.r.fx.ping(node.x, node.y, ORE); return; }
       if (this.do({ t: 'move', ids: us.map(u => u.id), x, y, run })) this.r.fx.ping(x, y, run ? FRIEND : GOLD, run ? 1.3 : 0.9);
-    } else if (b && b.done && ['core', 'hall', 'forge'].includes(b.def.role)) { if (this.do({ t: 'rally', building: b.id, x, y })) this.r.fx.ping(x, y, FRIEND); }
-    else if (b) this.select([]);
+    } else if (bs.some(b => ['core', 'hall', 'forge'].includes(b.def.role))) {
+      // One tap sets the same gather point for all of them. A building still going up keeps it for when it is done.
+      for (const b of bs) w.issue(ME, { t: 'rally', building: b.id, x, y }); play('order'); this.r.fx.ping(x, y, FRIEND); if (bs.length > 1) this.toast(`All ${bs.length} gather here now`);
+    } else if (bs.length) this.select([]);
   }
   private boxSelect(ax: number, ay: number, bx: number, by: number) {
     const x0 = Math.min(ax, bx) - 8, x1 = Math.max(ax, bx) + 8, y0 = Math.min(ay, by) - 8, y1 = Math.max(ay, by) + 8;
@@ -542,19 +554,20 @@ export class Game {
     this.selection(); this.checkTip();
   }
   private selection() {
-    const s = this.ui.sel, us = this.picked(), b = this.pickedBuilding(), w = this.world;
+    const s = this.ui.sel, us = this.picked(), bs = this.pickedBuildings(), b = bs.find(v => v.done) ?? bs[0] ?? null, many = bs.length > 1, w = this.world;
     const kinds = new Map<UnitDef, number[]>();
     for (const v of us) { const a = kinds.get(v.def); if (a) a.push(v.id); else kinds.set(v.def, [v.id]); }
-    const makes = !!b?.done && ['core', 'hall', 'forge'].includes(b.def.role) && this.open !== 'train', key = b ? `b${b.id}|${b.done}|${makes}|${b.queue.map(q => q.id)}|${Math.round((b.hp / b.def.hp) * 20)}` : [...kinds].map(([d, a]) => d.id + a.length).join();
+    const trains = !!b && ['core', 'hall', 'forge'].includes(b.def.role), makes = trains && b.done && this.open !== 'train', kin = b && !many ? w.buildings.filter(v => v.team === ME && v.def === b.def).length : 0, key = b ? `b${b.id}|${bs.length}|${kin}|${b.done}|${makes}|${b.queue.map(q => q.id)}|${Math.round((b.hp / b.def.hp) * 20)}` : [...kinds].map(([d, a]) => d.id + a.length).join();
     // With a drawer open, a selected army steps aside so the battlefield stays in view.
     s.hidden = !key || (!b && !!this.open); if (key === this.selKey) return;
     this.selKey = key; s.replaceChildren();
     if (!key) return;
     if (b) {
-      s.append(el('img', { src: icon(b.def.id), alt: '' }), el('b', {}, b.def.name), el('small', {}, !b.done ? 'Under construction' : b.hp < b.def.hp ? `Health ${Math.ceil((b.hp / b.def.hp) * 100)}%` : ''));
-      for (const q of b.queue) s.append(q.id === UPGRADE.id ? glyph('up') : el('img', { src: icon(q.id), alt: UNITS[q.id].name }));
-      if (b.queue.length || !b.done) { const c = el('button', { type: 'button', class: 'txt' }, b.done ? 'Undo last' : 'Cancel'); press(c, () => { const n = w.teams[ME].repeat.length; if (this.do({ t: 'cancel', building: b.id }) && w.teams[ME].repeat.length < n) this.toast('Repeat off'); }); s.append(c); }
-      else if (b.done && b.def.pop) s.append(el('small', { class: 'hint' }, 'Tap the ground to choose where new units gather'));
+      s.append(el('img', { src: icon(b.def.id), alt: '' }), el('b', {}, b.def.name), el('small', {}, many ? `${bs.length} selected` : !b.done ? 'Under construction' : b.hp < b.def.hp ? `Health ${Math.ceil((b.hp / b.def.hp) * 100)}%` : ''));
+      if (!many) for (const q of b.queue) s.append(q.id === UPGRADE.id ? glyph('up') : el('img', { src: icon(q.id), alt: UNITS[q.id].name }));
+      if (!many && (b.queue.length || !b.done)) { const c = el('button', { type: 'button', class: 'txt' }, b.done ? 'Undo last' : 'Cancel'); press(c, () => { const n = w.teams[ME].repeat.length; if (this.do({ t: 'cancel', building: b.id }) && w.teams[ME].repeat.length < n) this.toast('Repeat off'); }); s.append(c); }
+      if (!many && !b.done && trains) s.append(el('small', { class: 'hint' }, 'Tap the ground to set where its units will gather'));
+      if (trains && b.done && (many || !b.queue.length)) s.append(el('small', { class: 'hint' }, many ? 'Tap the ground to set where they all gather' : kin > 1 ? `Tap the ground to set where units gather, or the building twice to pick all ${kin}` : 'Tap the ground to choose where new units gather'));
       if (makes) { const c = el('button', { type: 'button', class: 'txt' }, 'Train'); press(c, () => { this.setTab('train'); play('tap'); }); s.append(c); }
     } else for (const [d, ids] of kinds) {
       // Tapping a type narrows the selection to it.

@@ -88,6 +88,8 @@ async function phone(name, device, faction, part) {
   await g(() => { game.r.cam.zoom = 30; const c = game.world.buildings[0]; game.look(c.x, c.y); });
   }
 
+  // A spot of open ground on screen with no button near it, because browsers pull a tap onto the closest one. Then two quick taps sent without waiting in between, so a busy machine cannot stretch the gap past a real double-tap.
+  const clear = () => g(() => { const c = game.r.cam, w = game.world; for (let y = 90; y < c.vh - 120; y += 24) for (let x = 120; x < c.vw - 220; x += 30) { const [a, b] = c.toWorld(x, y); if ([[0, 0], [-24, 0], [24, 0], [0, -24], [0, 24]].every(([i, j]) => document.elementFromPoint(x + i, y + j)?.className === 'field') && !w.map.wall[w.cell(a, b)] && ![...w.units, ...w.nodes].some(u => Math.hypot(u.x - a, u.y - b) < 1.6) && !w.buildings.some(u => Math.hypot(u.x - a, u.y - b) < 3.4)) return { p: [x, y], at: [a, b] }; } }), twice = ([x, y]) => Promise.all([touch('touchStart', [x, y]), touch('touchEnd'), touch('touchStart', [x, y]), touch('touchEnd')]);
   await page.locator('.card').first().tap(); await page.waitForTimeout(200);
   check('tapping a card trains', (await g(() => game.world.buildings[0].queue.length)) === 1);
   await page.getByRole('button', { name: 'Build', exact: true }).tap(); await page.locator('.card').nth(2).tap(); await page.waitForTimeout(150);
@@ -96,6 +98,11 @@ async function phone(name, device, faction, part) {
   check('confirm places the building', (await g(() => game.world.buildings.filter(b => b.team === 0).length)) === 2);
 
   if (part === 1) {
+    // A building that is still going up already takes a gather point, and keeps it.
+    const site = await g(() => { const b = game.world.buildings.find(v => v.team === 0 && !v.done); game.select([]); game.look(b.x, b.y); return b.id; }); await page.waitForTimeout(400);
+    await page.touchscreen.tap(...await page.evaluate(i => { const b = game.world.byId.get(i); return game.r.cam.toScreen(b.x, b.y); }, site)); await page.waitForTimeout(150); const says = await page.locator('.sel').innerText(); await shot('site');
+    const away = await clear(); await page.touchscreen.tap(...away.p); await page.waitForTimeout(150); const goal = await page.evaluate(i => { const b = game.world.byId.get(i); return { done: b.done, rally: b.rally }; }, site);
+    check('an unfinished building takes a gather point', !goal.done && !!goal.rally && Math.hypot(goal.rally[0] - away.at[0], goal.rally[1] - away.at[1]) < 0.6 && /will gather/.test(says), JSON.stringify(goal));
     // Even with one building selected, orders are shared between every building that can fill them.
     const pair = await g(() => { const w = game.world, a = w.buildings[0]; w.teams[0].cinder = 900; a.queue.length = 0; const b = w.placeBuilding(0, a.def, a.cx + 6, a.cy - 5); b.done = true; b.progress = 1; b.hp = b.def.hp; game.select([a.id]); return [a.id, b.id]; });
     await page.locator('.tab', { hasText: 'Train' }).tap(); for (let i = 0; i < 2; i++) await page.locator('.card').first().tap();
@@ -105,6 +112,12 @@ async function phone(name, device, faction, part) {
     check('Repeat switches on', (await g(() => game.world.teams[0].repeat.length)) === 1 && (await again.getAttribute('aria-pressed')) === 'true' && await page.locator('.tab em').isVisible()); await shot('repeat');
     await g(() => { for (const b of game.world.buildings) b.queue.length = 0; game.world.teams[0].cinder = 900; for (let i = 0; i < 25; i++) game.tick(); }); check('Repeat fills idle buildings', (await busy()) >= 2);
     await again.tap(); await page.waitForTimeout(200); await g(() => { for (const b of game.world.buildings) b.queue.length = 0; for (let i = 0; i < 25; i++) game.tick(); }); check('Repeat switches off', (await busy()) === 0 && (await again.getAttribute('aria-pressed')) === 'false');
+    // Two taps on a building take every one of its kind, and the next tap on the ground sets one gather point for all of them.
+    await page.evaluate(ids => { game.setTab(null); game.select([]); game.toast(''); const a = game.world.byId.get(ids[0]); game.look(a.x, a.y); }, pair); await page.waitForTimeout(400);
+    const core = await page.evaluate(ids => { const a = game.world.byId.get(ids[0]); return game.r.cam.toScreen(a.x, a.y); }, pair); await twice(core); await page.waitForTimeout(150);
+    check('double-tapping a building takes all of its kind', (await g(() => [...game.view.selected].join())) === pair.join() && /2 selected/.test(await page.locator('.sel').innerText())); await shot('kind');
+    const spot = await clear(); await page.touchscreen.tap(...spot.p); await page.waitForTimeout(150);
+    const set = await page.evaluate(ids => ids.map(i => game.world.byId.get(i).rally), pair); check('one tap sets the gather point for all of them', set.every(r => r && Math.hypot(r[0] - spot.at[0], r[1] - spot.at[1]) < 0.6), JSON.stringify(set)); await g(() => game.select([]));
     await page.getByRole('button', { name: 'Pause' }).tap(); await shot('pause');
     await page.getByRole('button', { name: 'How to play' }).tap(); await shot('pause-help'); const read = await page.locator('.hud .guide .pic').count(); await page.locator('.hud .guide').getByRole('button', { name: 'Back' }).tap(); check('the guide opens during a match', read >= 16 && !(await page.locator('.hud .guide').isVisible()) && await g(() => game.paused));
     // Leaving is safe when the match could be saved. When the phone refuses to store it, leaving has to ask twice.
@@ -143,7 +156,7 @@ async function phone(name, device, faction, part) {
   // Pull the army out of its button and drop it on the map, on the minimap, and back where it came from.
   const pull = async (label, [x1, y1], back, rest = 0) => { const b = await page.locator('.pad').getByRole('button', { name: label }).boundingBox(), x0 = b.x + b.width / 2, y0 = b.y + b.height / 2; await touch('touchStart', [x0, y0]); if (rest) await page.waitForTimeout(rest); for (let i = 1; i <= 6; i++) await touch('touchMove', [x0 + ((x1 - x0) * i) / 6, y0 + ((y1 - y0) * i) / 6]); await page.waitForTimeout(120); if (label === 'Army' && !back) await shot('drag'); if (back) { await touch('touchMove', [x0, y0]); await page.waitForTimeout(250); } const s = await g(() => game.view.send && { on: game.view.send.on, n: game.view.send.ids.length }); await touch('touchEnd'); await page.waitForTimeout(100); return s; };
   await g(() => { const w = game.world, go = w.issue.bind(w); window.orders = 0; w.issue = (t, c) => { if (t === 0) window.orders++; return go(t, c); }; }); const count = () => g(() => window.orders), gone = () => g(() => game.view.send === null);
-  await g(() => game.select([])); const open = await g(() => { const c = game.r.cam, w = game.world; for (let y = 90; y < c.vh - 120; y += 24) for (let x = 120; x < c.vw - 220; x += 30) { const [a, b] = c.toWorld(x, y); if (!w.map.wall[w.cell(a, b)] && ![...w.units, ...w.nodes].some(u => Math.hypot(u.x - a, u.y - b) < 1.6) && !w.buildings.some(u => Math.hypot(u.x - a, u.y - b) < 3.4)) return { p: [x, y], at: [a, b] }; } });
+  await g(() => game.select([])); const open = await clear();
   const held = await pull('Army', open.p), sent = await page.evaluate(at => game.army().filter(u => u.order.t === 'move' && !u.order.run && Math.hypot(u.order.gx - at[0], u.order.gy - at[1]) < 6).length, open.at);
   check('dragging Army onto the ground sends it there', held?.on && held.n === army && sent >= army - 1 && await gone(), `(${sent} of ${army})`);
   const was = await count(), off = await pull('Army', [W * 0.4, H * 0.4], true); check('dragging back to the buttons cancels', off && !off.on && (await count()) === was && await gone(), JSON.stringify(off));
@@ -155,13 +168,19 @@ async function phone(name, device, faction, part) {
   await page.touchscreen.tap(tx, ty); await page.waitForTimeout(120);
   check('tapping ground advances', await g(() => [...game.view.selected].some(i => { const o = game.world.byId.get(i).order; return o.t === 'move' && !o.run; })));
   await page.waitForTimeout(400);
-  // Sent without waiting in between, so a busy machine cannot stretch the gap past a real double-tap.
-  await Promise.all([touch('touchStart', [tx + 5, ty]), touch('touchEnd'), touch('touchStart', [tx + 5, ty]), touch('touchEnd')]); await page.waitForTimeout(60);
+  await twice([tx + 5, ty]); await page.waitForTimeout(60);
   check('double-tapping ground runs', await g(() => [...game.view.selected].some(i => { const o = game.world.byId.get(i).order; return o.t === 'move' && o.run; })));
   await page.waitForTimeout(400);
   const [ux, uy] = await g(() => { const u = game.world.byId.get([...game.view.selected][0]); game.look(u.x, u.y); return game.r.cam.toScreen(u.x, u.y); });
   await page.touchscreen.tap(ux, uy); await page.waitForTimeout(80);
   check('tapping through a selected army keeps it selected', (await g(() => game.view.selected.size)) === army);
+  const n2 = await count(); await page.waitForTimeout(450); check('that tap still orders the ground beneath', (await count()) === n2 + 1);
+  // Two taps on one of them narrows the group to its kind, wherever the others are, and gives no order.
+  const at = await g(() => { const us = game.army(), of = d => us.filter(v => v.def === d).length, u = us.find(v => game.view.selected.has(v.id) && of(v.def) > 1) ?? us[0], far = us.find(v => v !== u && v.def === u.def); if (far) { far.x = far.px = game.world.map.starts[0][0]; far.y = far.py = game.world.map.starts[0][1] - 5; } game.look(u.x, u.y); window.kind = u.def.id; return game.r.cam.toScreen(u.x, u.y); });
+  const n3 = await count(); await twice(at); await page.waitForTimeout(500); const kin = await g(() => { const got = [...game.view.selected].map(i => game.world.byId.get(i)), d = got[0].def; return { got: got.length, all: game.army().filter(v => v.def === d).length, same: got.every(v => v.def === d) }; });
+  check('double-tapping a unit takes all of its kind and orders nothing', kin.same && kin.got === kin.all && kin.got < army && (await count()) === n3, JSON.stringify(kin)); await shot('kind');
+  // Moving on to another group at once must not lose the order just given.
+  const kept = await g(() => { game.select(game.army().map(u => u.id)); const u = game.army()[0], n = window.orders; game.look(u.x, u.y); game.tap(...game.r.cam.toScreen(u.x, u.y), false); const mid = window.orders - n; game.squad(0); return [mid, window.orders - n]; }); check('switching groups right after a tap keeps the order', kept.join() === '0,1', kept.join());
   await g(() => game.select([])); await page.waitForTimeout(350);
   await touch('touchStart', [150, 70]); await page.waitForTimeout(330); for (let i = 1; i <= 6; i++) await touch('touchMove', [150 + (i * (W - 330)) / 6, 70 + (i * (H - 190)) / 6]); await shot('box'); await touch('touchEnd');
   check('hold and drag box-selects', (await g(() => game.view.selected.size)) > 0);
@@ -203,7 +222,7 @@ async function kept(name, device, map, title, level) {
   const mark = () => g(() => { const w = game.world, c = game.r.cam, [x, y] = c.spot(); return { tick: w.tick, squad: game.squads[0].length, built: w.buildings.map(b => b.def.id).join(), at: [Math.round(x), Math.round(y)].join() }; });
   await ctx.addInitScript(() => { if (!localStorage.getItem('cinderwake.choice')) { localStorage.setItem('cinderwake.choice', '{"mine":"bloom","theirs":"compact","gfx":"light","sound":false}'); localStorage.setItem('cinderwake.tipsDone', 'true'); } });
   await open(); await tap('Change match'); const pics = await page.locator('.maps button').count(); await page.getByRole('radio', { name: title }).tap(); await page.getByRole('radio', { name: level }).tap(); await shot('setup'); await tap('Start match'); await page.waitForFunction(() => window.game);
-  check(`${name}: plays the map that was picked`, pics === 6 && (await g(() => game.world.map.def.id)) === map, `(${pics} maps)`);
+  check(`${name}: plays the map that was picked`, pics === 8 && (await g(() => game.world.map.def.id)) === map, `(${pics} maps)`);
   await g(() => { game.world.teams[0].cinder = 900; for (let i = 0; i < 20 * 90; i++) game.tick(); game.squads[0] = game.world.units.filter(u => u.team === 0).map(u => u.id); game.look(30, 25); });
   await tap('Pause'); const was = await mark(); await tap('Save and leave'); await page.waitForSelector('.home'); await shot('waiting');
   // Closing the page is the real thing: nothing but what was written down is left.
@@ -222,7 +241,7 @@ async function kept(name, device, map, title, level) {
 }
 await Promise.all([
   again(),
-  kept('large map', D['iPhone 15 landscape'], 'yards', /^Breaker Yards/, 'Normal'), kept('ice map', small, 'whitefall', /^Whitefall/, 'Hard'),
+  kept('large map', D['iPhone 15 landscape'], 'yards', /^Breaker Yards/, 'Normal'), kept('bridge map', small, 'span', /^The Long Span/, 'Hard'),
   phone('menu', D['iPhone 15 landscape'], null, 'menu'),
   phone('controls', D['iPhone 15 landscape'], /Compact/, 1),
   phone('combat', D['iPhone 15 landscape'], /Compact/, 2),

@@ -39,6 +39,7 @@ The Train cards apply this table to what you have scouted. Up to two cards get a
 - **Repeat.** Every building that can make the unit keeps making it. With several units on repeat they take turns. Repeat waits for cinder and for room under the army cap, skips a unit that lacks ichor, and pauses workers once every nearby cinder patch has two. The computer opponent does not use it.
 - **Drag to send.** Dragging from Army or a squad number sends that group to the ground, an enemy or a spot on the minimap. Going back to the buttons cancels.
 
+- **Tap twice for all of a kind.** On a unit it takes every unit of that type on the map, also out of a larger group. On a building it takes every building of that type, and the next tap on the ground sets one gather point for all of them. A gather point can also be set while a building is still going up.
 - **Save a squad.** With a new group selected, one Save button appears. After that the slot shows its number and how many units are left. Holding a number replaces the squad.
 
 ## Saying what things mean
@@ -60,7 +61,7 @@ The interface must leave at least 85% of the screen to the battlefield with no d
 
 ## Economy
 
-Cinder is gathered by workers automatically. Ichor comes from a tap building on a well and needs no workers. Cores, halls and forges raise the army cap, so there is no separate supply building. Losing your last core loses the match. A core with no cinder left in reach sifts 2 a second from the ash, so a drained map can still be won. The computer saves that trickle for siege and flyers, which also use up its ichor.
+Cinder is gathered by workers automatically. Ichor comes from a tap building on a well and needs no workers. Cores, halls and forges raise the army cap, so there is no separate supply building. Losing your last core loses the match. A core with no cinder left in reach sifts 2 a second from the ash, so a drained map can still be won. The computer saves that trickle for siege and flyers, which also use up its ichor. It never spends the ichor its forge needs on raiders.
 
 ## Technical choices
 
@@ -72,14 +73,14 @@ Cinder is gathered by workers automatically. Ichor comes from a tap building on 
 ## How it looks
 
 - **Reading a fight.** Units are lit more than the ground, with a bright edge from behind. Paint on the armor itself is blue for you and red for the enemy, whatever the faction. Rings only back that up.
-- **Six places.** `src/render/biome.ts` gives each map its ground, light, air and scenery. The Throat is black rock over live fire, Ossuary Flats is pale silt and giant ribs, The Sump is rust and standing water, Pale Hollow is living ground under giant fungi, Whitefall is snow over blue ice, and Breaker Yards is torn ship deck in red dust. Big scenery stands only where nobody can walk.
+- **Eight places.** `src/render/biome.ts` gives each map its ground, light, air and scenery. The Throat is black rock over live fire, Ossuary Flats is pale silt and giant ribs, The Sump is rust and standing water, Pale Hollow is living ground under giant fungi, Whitefall is snow over blue ice, Breaker Yards is torn ship deck in red dust, The Long Span is violet slate split by a chasm, and The Black Ring is gold sand with black stone rings set into it. Big scenery stands only where nobody can walk.
 - **Damage and wreckage.** Units leave burnt bodies and pieces that bounce and settle. Buildings char, buckle and burn as they lose health, then collapse in stages. All of it is only drawing: the match rules never see it.
 - **Marks of battle.** Tracks, footprints, burns and craters are stamped into one texture over the whole map (`src/render/prints.ts`), so they last all match and cost nothing once made. Enemies leave tracks only where you can see them.
 - **Upgrades.** Fighters wear their level: extra plates and longer guns first, then lit crests and more parts. Workers do not change.
 - **The ending.** The view flies to the last core, slows down while it collapses, and the losing side goes dark from the middle outward. A tap skips it. People whose device asks for less motion get a cut instead of the flight.
 - **Bases.** Compact ground is plated, Choir ground is laid with carved stone, Bloom ground is mire. Cranes run and lamps brighten while a building works, and its door opens when a unit comes out.
 - **Weather.** Embers, dust or drizzle, low mist, slow cloud shadows and heat shimmer. Mist, cloud shadows and shimmer are skipped on the light setting.
-- **Rough weather.** Each map has a second version, picked under the map: an eruption, a dust storm, a night downpour, a spore bloom, a blizzard or a rust storm. It changes light, ground, sky, air and sound, never the rules. Lightning is soft and at least nine seconds apart, and is off for people whose device asks for less motion.
+- **Rough weather.** Each map has a second version, picked under the map: an eruption, a dust storm, a night downpour, a spore bloom, a blizzard, a rust storm, a gale or a sandstorm. It changes light, ground, sky, air and sound, never the rules. Lightning is soft and at least nine seconds apart, and is off for people whose device asks for less motion.
 - **Menus.** The home screen is a live camp of the faction and map you picked last. A device too slow for it gets a still picture. Browsers without 3D get a painted one.
 - **App icon.** A burning cinder shard in front of the eclipse. `scripts/icons.mjs` draws one picture and cuts every size from it: a full square for iPhone, a rounded one for desktop, one with a safe margin for Android shapes, a flat one for tinted icons, and a small mark for the browser tab and the home screen.
 - **Shake.** Big blasts shake the view a little. It can be turned off in Settings, and starts off for people whose device asks for less motion.
@@ -94,6 +95,10 @@ Cinder is gathered by workers automatically. Ichor comes from a tap building on 
 | Pale Hollow | Small | Close quarters, early fights |
 | Whitefall | Medium | A broken ridge with gaps to hold |
 | Breaker Yards | Large | Five cinder fields a side, longer matches |
+| The Long Span | Medium | A chasm down the middle. One wide bridge, a thin ledge at each end, and flyers cross anywhere |
+| The Black Ring | Medium | One huge open field in the middle, with thin paths around it |
+
+Chasms and bridges are part of the map format (`gaps` and `decks` in `src/sim/map.ts`). Nothing can be built on a bridge, so it can never be walled off.
 
 ## Music
 
@@ -114,7 +119,7 @@ Second round, reworking sample 1 with a closer, lower camera:
 
 ## Balance method
 
-`npm run balance` plays every pairing on every map from both sides. Targets: each faction wins 45 to 55% overall, no single pairing beyond 60%, no side of a map favored, no unfinished matches, and each difficulty beating the one below. A dozen matches per faction says very little: the same map can read 25% one time and 42% the next. Judge a map on at least 100 matches per faction, with new seeds after every change. The distance between the two bases matters most. On Breaker Yards the Bloom did well around 60 cells and poorly from 65. This measures AI play only. Human play will need its own adjustments.
+`npm run balance` plays every pairing on every map from both sides. Targets: each faction wins 45 to 55% overall, no single pairing beyond 60%, no side of a map favored, no unfinished matches, and each difficulty beating the one below. A dozen matches per faction says very little: the same map can read 25% one time and 42% the next. Judge a map on at least 100 matches per faction, with new seeds after every change. If one faction does well on some maps and badly on others, look at the computer player first. For a long time it spent the ichor meant for its forge on raiders, and tiny differences in a layout decided which faction got its forge half a minute late. Once every opening ran the same everywhere, one small change to unit health evened out all eight maps. Bases must sit on half tiles (9.5, not 9), or the two sides do not mirror exactly. This measures AI play only. Human play will need its own adjustments.
 
 ## Roadmap
 

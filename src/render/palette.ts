@@ -6,6 +6,8 @@ export const PAINT = ['#0f8fe0', '#d80f22'];
 export const FRIEND = '#5ce1ff', FOE = '#ff4d5e', ORE = '#ff7a3d', ICHOR = '#5b8cff', GOLD = '#ffd27a';
 /** What unexplored ground fades to. The page background matches it. */
 export const FOG = '#07090c';
+/** A chasm on the small map. */
+export const GAP = '#050509';
 export const WEAR = { plain: 0, plate: 1, trim: 2, grown: 3, veil: 4, /** Takes the owner's color: paint on armor, then lamps. */ team: 5, beacon: 6 } as const;
 export interface Surface { color: string; metal: number; rough: number; wear: number; kind: number; glow?: [string, number]; flat?: boolean }
 const s = (color: string, metal: number, rough: number, wear: number, kind = 0, glow?: [string, number], flat = false): Surface => ({ color, metal, rough, wear, kind, glow, flat });

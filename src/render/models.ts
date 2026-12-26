@@ -379,6 +379,27 @@ export function kit(m: (name: string) => THREE.Material | undefined, q = 1) {
       for (let i = 0; i < 6; i++) { const x = -1.25 + i * 0.5, k = 1 - Math.abs(i - 2.5) * 0.09; for (const s of [-1, 1]) if ((i * 2 + seed + (s > 0 ? 1 : 0)) % 5) add(g, tube([[x, 0.08, 0.05 * s], [x, 0.18, 0.62 * s * k], [x, 0.8 * k, 0.86 * s * k], [x + 0.03, 1.45 * k, 0.78 * s * k]], 0.055, 12), i % 2 ? 'rust' : 'steel'); }
       for (const s of [-1, 1]) add(g, slab([[-0.7, -0.05], [0.55, -0.05], [0.5, 0.05], [-0.6, 0.05]], 0.5, 0.02), 'rust', 0.1 * s, 0.32, 0.78 * s, 0, 0, 0); return g;
     },
+    /** A floodlight tower, still burning. */
+    mast(seed = 0) {
+      const g = G(), t = G(); t.rotation.set(0.03, seed * 2.1, -0.04); g.add(t); add(t, cyl(0.34, 0.46, 0.3, 8), 'dark', 0, 0.1, 0); for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) add(t, box(0.07, 2.7, 0.07), 'steel', x * 0.15, 1.4, z * 0.15, z * -0.03, 0, x * 0.03);
+      for (let i = 0; i < 5; i++) add(t, box(0.36 - i * 0.03, 0.04, 0.36 - i * 0.03, 0.01), 'dark', 0, 0.45 + i * 0.5, 0); add(t, box(0.24, 0.62, 1.2), 'dark', 0, 2.95, 0, 0, 0, -0.3);
+      for (const z of [-0.38, 0, 0.38]) for (const y of [-0.14, 0.15]) add(t, cyl(0.12, 0.12, 0.05, 12), 'glow', 0.13 + y * 0.3, 2.92 + y, z, 0, 0, Math.PI / 2 - 0.3); return g;
+    },
+    /** A black standing stone with one lit seam. */
+    obelisk(seed = 0) {
+      const g = G(), t = G(); t.rotation.set(0.05 * Math.sin(seed * 4), seed * 0.8, 0.07 * Math.cos(seed * 3)); g.add(t); add(t, box(1.05, 0.22, 1.05), 'slag', 0, 0.06, 0); add(t, cyl(0.24, 0.42, 2.1 + seed * 0.25, 4), 'slag', 0, 1.15 + seed * 0.12, 0, 0, Math.PI / 4); add(t, cyl(0, 0.24, 0.34, 4), 'slag', 0, 2.36 + seed * 0.25, 0, 0, Math.PI / 4);
+      for (const s of [-1, 1]) add(t, box(0.02, 1.2, 0.05, 0.005), 'glow', s * 0.262, 1.2, 0, 0, 0, s * 0.06); add(g, lump(0.3, 0.2, 3, 0.6, seed), 'slag', 0.8, 0.05, 0.35); return g;
+    },
+    /** A bridge along x, nine tiles long and six wide. Its deck lies level with the ground. */
+    bridge() {
+      const g = G(); for (let i = 0; i < 9; i++) { const x = (i - 4) * 1.02; add(g, box(0.98, 0.16, 5.9, 0.02), i % 3 === 1 ? 'rust' : 'dark', x, -0.075, 0); for (const z of [-2.2, 2.2]) add(g, box(0.5, 0.02, 0.14, 0.005), 'steel', x, 0.012, z); }
+      for (const s of [-1, 1]) {
+        const z = s * 3.02; add(g, box(9.3, 0.42, 0.2), 'steel', 0, -0.06, z); add(g, box(8.8, 0.3, 0.26), 'rust', 0, -0.75, s * 2.3); for (let i = 0; i < 8; i++) add(g, box(1.25, 0.09, 0.12, 0.01), 'rust', (i - 3.5) * 1.08, -0.45, s * 2.3, 0, 0, i % 2 ? 0.5 : -0.5);
+        for (let i = 0; i < 8; i++) add(g, box(0.08, 0.5, 0.08, 0.01), 'dark', (i - 3.5) * 1.1, 0.38, z); add(g, box(8.6, 0.06, 0.08, 0.01), 'steel', 0, 0.62, z);
+        for (const x of [-1, 1]) { add(g, box(0.42, 2.5, 0.42, 0.04), 'dark', x * 4.05, 1, z + s * 0.3); add(g, box(0.54, 0.16, 0.54), 'steel', x * 4.05, 2.28, z + s * 0.3); add(g, sph(0.13, 12, 8), 'glow', x * 4.05, 2.46, z + s * 0.3); add(g, box(0.5, 3.4, 0.5), 'dark', x * 1.7, -2.4, s * 2.3); }
+        add(g, tube([[-4.05, 2.2, z + s * 0.3], [-2.2, 1.22, z + s * 0.12], [0, 0.86, z], [2.2, 1.22, z + s * 0.12], [4.05, 2.2, z + s * 0.3]], 0.045, 30), 'steel'); for (const x of [-2.6, -1.3, 1.3, 2.6]) add(g, box(0.03, 0.5 + Math.abs(x) * 0.18, 0.03, 0.005), 'steel', x, 0.72 + Math.abs(x) * 0.08, z + s * 0.08);
+      } return g;
+    },
     /** The bow of something that did not make it. */
     hulk(seed = 0) {
       const g = G(), t = G(); t.rotation.set(0.24, seed * 0.9, 0.2); g.add(t); add(t, slab([[1.6, 0], [0.7, -0.62], [-0.9, -0.7], [-0.7, -0.2], [-1.05, 0.1], [-0.75, 0.7], [0.7, 0.62]], 0.75, 0.06), 'rust', 0, 0, 0); add(t, slab([[0.7, 0], [0.2, -0.34], [-0.6, -0.36], [-0.6, 0.36], [0.2, 0.34]], 0.4, 0.05), 'dark', 0, 0.76, 0);

@@ -1,6 +1,7 @@
 // The battlefield floor. Rock, ash and burning cracks are painted once per match into a texture;
 // living mire, fog and light are added on top every frame.
 import * as THREE from 'three';
+import { inBox } from '../sim/map.ts';
 import type { MapData } from '../sim/map.ts';
 import type { Biome } from './biome.ts';
 import { PARS, shared } from './surface.ts';
@@ -11,9 +12,9 @@ const STEP = 1 / 3, SUN = [-10, 12, -8];
 const smooth = (a: number, b: number, v: number) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 const wob = (x: number, y: number) => Math.sin(x * 1.3 + Math.sin(y * 0.9) * 1.4) * Math.cos(y * 1.1 + Math.sin(x * 0.7)) * 0.5;
 
-/** Ground height. Walls rise as terraced mesas exactly where the rules say you cannot walk. */
+/** Ground height. Walls rise as terraced mesas exactly where the rules say you cannot walk, and chasms drop away, also under a bridge. */
 export function heights(map: MapData): (x: number, z: number) => number {
-  const { w, h } = map, walls = map.def.walls.flatMap(([x, y, rx, ry]) => [[x, y, rx, ry], [w - x, h - y, rx, ry]]);
+  const { w, h } = map, twice = (l: MapData['def']['walls']) => l.flatMap(([x, y, a, b]) => [[x, y, a, b], [w - x, h - y, a, b]]), pits = twice([...(map.def.gaps ?? []), ...(map.def.decks ?? []).map(([x, y, a, b]): [number, number, number, number] => [x, y, a - 1, b + 1])]), walls = map.def.walls.flatMap(([x, y, rx, ry]) => [[x, y, rx, ry], [w - x, h - y, rx, ry]]);
   return (x, z) => {
     let top = 0;
     for (const [mx, mz, rx, rz] of walls) {
@@ -24,7 +25,8 @@ export function heights(map: MapData): (x: number, z: number) => number {
     // Cliffs close the far edges. The near edge drops away, so it never hides the action.
     const out = Math.max(-x, x - w, -z) + wob(x * 0.9 + 3, z * 0.9) * 0.5, south = z - h + wob(x * 0.8, 5) * 0.5;
     const rise = (smooth(0.15, 0.7, out) * 0.55 + smooth(1.5, 2.1, out) * 0.45) * 1.9 * (1 - smooth(-1, 1.5, south));
-    return Math.max(top, rise) - smooth(0.3, 1.3, south) * 1.6 - smooth(2.6, 4, south) * 1.5 - 0.05 + wob(x * 0.5, z * 0.5) * 0.045;
+    let pit = 0; for (const [px, pz, a, b] of pits) if (Math.abs(x - px) < a + 1 && Math.abs(z - pz) < b + 1) pit = Math.max(pit, smooth(-0.05, 0.75, inBox(x - px, z - pz, a, b) + wob(x * 1.7, z * 1.7) * 0.3) * 0.62 + smooth(1, 1.9, inBox(x - px, z - pz, a, b)) * 0.38);
+    return Math.max(top, rise) - pit * 3.6 - smooth(0.3, 1.3, south) * 1.6 - smooth(2.6, 4, south) * 1.5 - 0.05 + wob(x * 0.5, z * 0.5) * 0.045;
   };
 }
 
@@ -55,9 +57,11 @@ void main(){gl_FragColor=vec4(tf(6.),tf(16.),clamp(crack(u*8.)*3.,0.,1.),vn(u*64
 export interface Terrain { mesh: THREE.Mesh; height: (x: number, z: number) => number; show(z0: number, z1: number, lite: boolean): void; repaint(): void; dispose(): void }
 /** `prints` is the texture of marks left on the playable part of the map. */
 export function makeTerrain(gl: THREE.WebGLRenderer, map: MapData, bio: Biome, prints?: THREE.Texture): Terrain {
-  const { w, h } = map, W = w + RIM * 2, H = h + RIM * 2, height = heights(map);
+  const { w, h } = map, W = w + RIM * 2, H = h + RIM * 2, ground = heights(map);
+  // Whatever happens on a bridge happens on its deck, not on the bottom far below.
+  const height = (x: number, z: number) => (x > 0 && z > 0 && x < w && z < h && map.deck[Math.floor(z) * w + Math.floor(x)] ? 0 : ground(x, z)), chasm = !!map.def.gaps?.length;
   const nx = Math.round(W / STEP) + 1, nz = Math.round(H / STEP) + 1, ys = new Float32Array(nx * nz);
-  for (let j = 0, i = 0; j < nz; j++) for (let k = 0; k < nx; k++) ys[i++] = height(k * STEP - RIM, j * STEP - RIM);
+  for (let j = 0, i = 0; j < nz; j++) for (let k = 0; k < nx; k++) ys[i++] = ground(k * STEP - RIM, j * STEP - RIM);
   const pos = new Float32Array(nx * nz * 3), nor = new Float32Array(nx * nz * 3), lit = new Float32Array(nx * nz * 2), idx = new Uint32Array((nx - 1) * (nz - 1) * 6);
   const at = (k: number, j: number) => ys[Math.max(0, Math.min(nz - 1, j)) * nx + Math.max(0, Math.min(nx - 1, k))];
   // Shadows of the cliffs and soft darkening at their feet never change, so they are worked out here once.
@@ -82,13 +86,17 @@ export function makeTerrain(gl: THREE.WebGLRenderer, map: MapData, bio: Biome, p
   // Base sites stay calm, so units and buildings are easy to read where you spend the most time.
   const calm = map.starts.map(([x, y]) => new THREE.Vector3(x, y, 9));
   const bake = () => paint(gl, 2048, Math.round((2048 * H) / W / 4) * 4, `${NOISE}${CRACK.replace('WRAP', '')}
-uniform vec2 size;uniform vec3 calm[2],lo,hi,dr;uniform float kind;
+uniform vec2 size,heart;uniform vec3 calm[2],lo,hi,dr,inlay;uniform float kind,ring;
 void main(){vec2 p=vec2(u.x,1.-u.y)*size-${RIM}.;p=vec2(p.x,p.y);
 float big=fbm(vec3(p*.22,1.)),mid=fbm(vec3(p*1.1,4.)),fine=fbm(vec3(p*6.,9.));
 vec3 c=mix(lo,hi,smoothstep(.25,.75,big*.45+mid*.6));c=mix(c,dr*(.6+mid*.8),smoothstep(.4,.7,fbm(vec3(p*.12+9.,2.))+(mid-.5)*.25)*.6);
 // Wind has combed the dry ground into low ripples.
 if(kind>.5&&kind<1.5)c*=1.+.13*sin(p.y*3.4+p.x*.9+fbm(vec3(p*.35,3.))*9.)*smoothstep(.35,.6,big);
 c*=mix(.7,1.25,fine);
+// Rings of dark stone set into the floor of an arena, worn away in places.
+if(ring>0.){vec2 q=p-heart;float d=length(q),a=atan(q.y,q.x),tick=(1.-smoothstep(.1,.16,abs(fract(a*3.8197+.5)-.5)*d/3.8197))*step(ring-1.7,d)*step(d,ring);
+float band=max(max(1.-smoothstep(.3,.37,abs(d-ring)),1.-smoothstep(.16,.22,abs(d-ring+1.7))),max(tick,1.-smoothstep(.2,.27,abs(d-ring*.34))));
+c=mix(c,inlay*(.7+.8*fine),band*smoothstep(.3,.5,mid*.7+big*.35)*.88);}
 float ck=crack(p*.62+fbm(vec3(p*.9,2.))*.9),zone=smoothstep(.55,.68,fbm(vec3(p*.2+3.,6.)));
 for(int i=0;i<2;i++)zone*=smoothstep(calm[i].z*.75,calm[i].z*1.25,length(p-calm[i].xy));
 c*=mix(1.,.5,(1.-smoothstep(0.,.09,ck))*(.2+.65*zone));
@@ -97,15 +105,15 @@ float a=clamp(ck*4.+(1.-zone)*.5,0.,1.);
 if(kind>1.5&&kind<3.5){a=fbm(vec3(p*.17+21.,7.))*.8+big*.25+(mid-.5)*.12;for(int i=0;i<2;i++)a-=.16*(1.-smoothstep(calm[i].z*.35,calm[i].z*.95,length(p-calm[i].xy)));c=mix(c,c*vec3(.5,.52,.5),smoothstep(.46,.56,a));}
 // Where old decking still shows through the dust.
 if(kind>3.5)a=fbm(vec3(p*.13+31.,5.))*.85+big*.2+(mid-.5)*.1;
-gl_FragColor=vec4(sqrt(c),clamp(a,0.,1.));}`, { size: { value: new THREE.Vector2(W, H) }, calm: { value: calm }, lo: { value: v3(bio.lo) }, hi: { value: v3(bio.hi) }, dr: { value: v3(bio.drift) }, kind: { value: bio.kind } });
+gl_FragColor=vec4(sqrt(c),clamp(a,0.,1.));}`, { size: { value: new THREE.Vector2(W, H) }, calm: { value: calm }, lo: { value: v3(bio.lo) }, hi: { value: v3(bio.hi) }, dr: { value: v3(bio.drift) }, kind: { value: bio.kind }, heart: { value: new THREE.Vector2(w / 2, h / 2) }, inlay: { value: v3(bio.rock) }, ring: { value: bio.ring ?? 0 } });
   const uBase = { value: null as THREE.Texture | null }; let rt = bake(); uBase.value = rt.texture;
 
   const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
-  mat.customProgramCacheKey = () => `ground ${bio.kind} ${bio.storm ?? 0} ${!!bio.glow} ${!!prints}`;
+  mat.customProgramCacheKey = () => `ground ${bio.kind} ${bio.storm ?? 0} ${!!bio.glow} ${!!prints} ${chasm}`;
   mat.onBeforeCompile = s => {
-    Object.assign(s.uniforms, shared, { uBase, uRock: { value: v3(bio.rock) }, uGlow: { value: v3(bio.glow ?? [1, 0.102, 0.013]) }, uBlown: { value: v3(bio.blown?.[1] ?? [0, 0, 0]) }, uPrints: { value: prints ?? null }, uSpan: { value: new THREE.Vector2(w, h) } });
+    Object.assign(s.uniforms, shared, { uBase, uRock: { value: v3(bio.rock) }, uGlow: { value: v3(bio.glow ?? [1, 0.102, 0.013]) }, uBlown: { value: v3(bio.blown?.[1] ?? [0, 0, 0]) }, uDeep: { value: v3(bio.deep ?? [0, 0, 0]) }, uPrints: { value: prints ?? null }, uSpan: { value: new THREE.Vector2(w, h) } });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aLit;varying vec2 vLit;varying vec3 vW,vN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=position;vN=normal;vLit=aLit;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform sampler2D uBase;uniform vec3 uRock,uGlow,uBlown;uniform vec2 uStyle;varying vec2 vLit;varying vec3 vW,vN;\n#define KIND ${bio.kind}\n#define STORM ${bio.storm ?? 0}\n${bio.glow ? '#define ALIVE\n' : ''}${prints ? '#define PRINTS\nuniform sampler2D uPrints;uniform vec2 uSpan;' : ''}\n${PARS}\nfloat gM,gR;vec3 gE;
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform sampler2D uBase;uniform vec3 uRock,uGlow,uBlown,uDeep;uniform vec2 uStyle;varying vec2 vLit;varying vec3 vW,vN;\n#define KIND ${bio.kind}\n#define STORM ${bio.storm ?? 0}\n${bio.glow ? '#define ALIVE\n' : ''}${chasm ? '#define CHASM\n' : ''}${prints ? '#define PRINTS\nuniform sampler2D uPrints;uniform vec2 uSpan;' : ''}\n${PARS}\nfloat gM,gR;vec3 gE;
 float hs(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5);}
 // Ground a base has claimed: riveted plating, or slabs of carved stone.
 void claim(vec2 ch,float style,vec4 n1,vec4 n2,inout vec3 c){
@@ -138,9 +146,13 @@ if(cliff>.01){float strata=texture2D(uNoise,vec2((vW.x+vW.z)*.09,vW.y*.75)).r*.6
 c=mix(c,uRock*mix(.5,1.6,smoothstep(.28,.7,strata))*mix(.75,1.25,n2.g),cliff);}
 // High ground is paler, so walls read as walls even from straight above.
 c=mix(c,c*1.4+uRock*.16,smoothstep(.5,1.,vW.y)*(1.-cliff));
+#ifdef CHASM
+// Far down, light drifts through the dark.
+{float dk=(1.-smoothstep(-2.9,-.45,vW.y))*step(vW.z,uSpan.y)*step(0.,vW.z);if(dk>.01){float fl=texture2D(uNoise,vW.xz*.075+vec2(uTime*.006,-uTime*.014)).r*.6+texture2D(uNoise,vW.xz*.19-vec2(uTime*.01,uTime*.021)).g*.4;float low=1.-smoothstep(-3.55,-2.3,vW.y);c*=1.-.86*dk;gE+=uDeep*(.03*dk+low*low*(.05+.55*smoothstep(.46,.78,fl)));}}
+#endif
 #if KIND==0
 float ck=b.a*.25+(n2.g-.5)*.012;
-gE=uGlow*(1.-smoothstep(.0,.034,ck))*(1.-cliff)*(1.6+.9*sin(uTime*.7+n1.r*22.))*(.55+n2.r);
+gE+=uGlow*(1.-smoothstep(.0,.034,ck))*(1.-cliff)*(1.6+.9*sin(uTime*.7+n1.r*22.))*(.55+n2.r);
 gE+=uGlow*.05*(1.-smoothstep(.0,.13,ck))*(1.-cliff);
 #ifdef ALIVE
 // A living mat spreads between the cracks, pale and faintly lit.
@@ -214,9 +226,9 @@ diffuseColor.rgb=c;`)
       .replace('#include <opaque_fragment>', 'float sky=1.;\n#ifndef LITE\n// Slow cloud shadows wander over the ground.\nsky=mix(.62,1.12,smoothstep(.4,.6,texture2D(uNoise,vW.xz*.017+vec2(uTime*.0032,uTime*.0013)).r));\n#endif\noutgoingLight=(outgoingLight-totalEmissiveRadiance)*mix(.34,1.,vLit.x)*vLit.y*sky+totalEmissiveRadiance;outgoingLight=veil(outgoingLight,vW);\n#include <opaque_fragment>');
   };
   const mesh = new THREE.Mesh(geo, mat); mesh.receiveShadow = true; mesh.frustumCulled = false;
-  /** Draws only the rows on screen, and skips the finest detail on weaker phones. */
+  /** Draws only the rows on screen, plus those further back that show at the bottom of a chasm, and skips the finest detail on weaker phones. */
   const show = (z0: number, z1: number, lite: boolean) => {
-    const row = (z: number) => Math.max(0, Math.min(nz - 1, z)), a = row(Math.floor((z0 + RIM) / STEP) - 6), b = row(Math.ceil((z1 + RIM) / STEP) + 6);
+    const row = (z: number) => Math.max(0, Math.min(nz - 1, z)), a = row(Math.floor((z0 + RIM) / STEP) - (chasm ? 22 : 6)), b = row(Math.ceil((z1 + RIM) / STEP) + 6);
     geo.setDrawRange(a * (nx - 1) * 6, (b - a) * (nx - 1) * 6);
     if (lite !== !!mat.defines?.LITE) { mat.defines = { STANDARD: '' }; if (lite) mat.defines.LITE = 1; mat.needsUpdate = true; }
   };

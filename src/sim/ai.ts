@@ -165,6 +165,8 @@ export class AI {
     const armyPop = w.units.reduce((n, u) => n + (u.team === this.team && u.def.role !== 'worker' ? u.def.pop / u.def.batch : 0), 0);
     const hold = this.want ? buildingsOf(f).find(b => b.id === this.want)! : null;
     const spare = ts.cinder - (hold && armyPop > 8 ? hold.cinder : 0);
+    // Ichor for the forge is never spent on raiders. That used to put the forge off by up to half a minute.
+    const ichor = ts.ichor - (hold?.ichor ?? 0);
     if (w.tick > 150 * TICK && armyPop > 14) w.issue(this.team, { t: 'train', unit: UPGRADE.id });
     const score: Partial<Record<Role, number>> = {};
     for (const d of unitsOf(f)) if (d.role !== 'worker') score[d.role] = MIX[d.role] * this.bias[d.role];
@@ -186,7 +188,7 @@ export class AI {
       const opts = unitsOf(f).filter(d => d.role !== 'worker' && PRODUCER[d.role] === b.def.role);
       opts.sort((p, q) => (have[p.role] ?? 0) / Math.max(0.2, score[p.role]!) - (have[q.role] ?? 0) / Math.max(0.2, score[q.role]!));
       for (const d of opts) {
-        if (spare < d.cinder) continue;
+        if (spare < d.cinder || (d.ichor && ichor < d.ichor)) continue;
         if (!w.issue(this.team, { t: 'train', unit: d.id, building: b.id })) { have[d.role] = (have[d.role] ?? 0) + d.pop; break; }
       }
     }

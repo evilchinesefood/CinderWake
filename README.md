@@ -1,6 +1,6 @@
 # Cinderwake
 
-A real-time strategy game you play with your thumbs. Three original factions, 5 to 10 minute matches, one computer opponent, and no install. Six maps, music that follows the fight, medals, and a match that waits for you if you close it. It runs in a phone browser, works offline once loaded, and can be added to the home screen.
+A real-time strategy game you play with your thumbs. Three original factions, 5 to 10 minute matches, one computer opponent, and no install. Eight maps, music that follows the fight, medals, and a match that waits for you if you close it. It runs in a phone browser, works offline once loaded, and can be added to the home screen.
 
 ## Run it
 

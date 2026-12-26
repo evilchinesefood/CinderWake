@@ -10,7 +10,9 @@ export interface InputHandler {
   drag(x: number, y: number): void;
   command(x: number, y: number): void;
 }
-const SLOP = 10, HOLD = 240, DOUBLE = 320;
+const SLOP = 10, HOLD = 240;
+/** Two taps closer together than this, in milliseconds, count as one double tap. */
+export const DOUBLE = 320;
 
 export function attachInput(el: HTMLElement, h: InputHandler): () => void {
   const pts = new Map<number, { x: number; y: number }>();

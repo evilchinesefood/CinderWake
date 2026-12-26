@@ -204,7 +204,7 @@ export class World {
     const { w, h } = this.map, ex = this.teams[team].explored;
     if (cx < 0 || cy < 0 || cx + d.size > w || cy + d.size > h) return false;
     for (let y = cy; y < cy + d.size; y++) for (let x = cx; x < cx + d.size; x++)
-      if (this.grid.blocked[y * w + x] || !ex[y * w + x]) return false;
+      if (this.grid.blocked[y * w + x] || this.map.deck[y * w + x] || !ex[y * w + x]) return false;
     if (d.role === 'tap') return this.wells.some(o => !o.building && o.x === cx + 1 && o.y === cy + 1);
     return !this.wells.some(o => o.x > cx - 1 && o.x < cx + d.size + 1 && o.y > cy - 1 && o.y < cy + d.size + 1);
   }
@@ -867,7 +867,7 @@ export class World {
     const w = new World(map, [d.teams[0].faction, d.teams[1].faction], 0), size = w.map.w * w.map.h;
     if (d.map !== map.id || d.wall !== pack(w.map.wall) || d.wells.length !== w.wells.length) throw new Error('The map has changed');
     w.tick = d.tick; w.winner = d.winner; w.nodes = d.nodes; w.wells = d.wells; w.mireVersion = d.mireVersion; w.nextId = d.nextId; w.rng.s = d.rng; w.lastAlert = [...d.alert];
-    w.units = d.units.map(u => ({ ...u, def: find(UNITS, u.def) })); w.buildings = d.buildings.map(b => ({ ...b, def: find(BUILDINGS, b.def) })); w.shells = d.shells.map(p => ({ ...p, def: find(UNITS, p.def) }));
+    w.units = d.units.map(u => { const def = find(UNITS, u.def); return { ...u, def, hp: Math.min(u.hp, def.hp) }; }); w.buildings = d.buildings.map(b => ({ ...b, def: find(BUILDINGS, b.def) })); w.shells = d.shells.map(p => ({ ...p, def: find(UNITS, p.def) }));
     w.mire = [unpack(d.mire[0], size), unpack(d.mire[1], size)]; w.grid.blocked.set(unpack(d.blocked, size)); w.grid.refresh();
     w.teams = d.teams.map(t => ({ ...t, visible: unpack(t.visible, size), explored: unpack(t.explored, size), seen: new Map(t.seen.map(g => [g.id, { ...g, def: find(BUILDINGS, g.def) }])) })) as [TeamState, TeamState];
     w.byId = new Map([...w.units, ...w.buildings].sort((a, b) => a.id - b.id).map(e => [e.id, e])); w.rehash();
