@@ -24,6 +24,7 @@ export class AI {
   private hunt: [number, number] | null = null; private broke = false;
   /** Army it wants before attacking once the cinder has run out. Grows each time that fails. */
   private last = 12;
+  /** No cinder left beside any core. Worked out again before every use. */ private dry = false;
   private spotted = new Map<number, { role: Role; pop: number }>();
   private bias: Record<string, number> = {};
 
@@ -76,7 +77,7 @@ export class AI {
     const halls = count('hall'), forge = count('forge'), taps = count('tap');
     const near = (b: { x: number; y: number }) => doneCores.some(c => dist(c.x, c.y, b.x, b.y) < 10);
     const fields = w.nodes.filter(near).length;
-    this.broke = fields === 0 && this.ts.cinder < 150;
+    this.dry = fields === 0; this.broke = this.dry && this.ts.cinder < 150;
     const freeWell = w.wells.some(o => !o.building && near(o));
     const sites = mine.filter(b => !b.done).length;
     if (sites >= (time < 150 ? 1 : 2)) return;
@@ -176,7 +177,10 @@ export class AI {
       }
     const have: Partial<Record<Role, number>> = {};
     for (const u of w.units) if (u.team === this.team) have[u.def.role] = (have[u.def.role] ?? 0) + u.def.pop / u.def.batch;
+    // On dry ground every bit of cinder counts, and ichor piles up. Siege and flyers use both, and siege is what breaks a base.
+    const save = this.dry && ts.cinder < 400 && ts.ichor >= 60 && mine.some(b => b.done && b.def.role === 'forge');
     for (const b of mine) {
+      if (save && b.def.role !== 'forge') continue;
       if (!b.done || b.queue.length > (ts.cinder > 400 ? 1 : 0)) continue;
       if (this.tune.skip && this.rng.next() < this.tune.skip * (this.tune.think / 50)) continue;
       const opts = unitsOf(f).filter(d => d.role !== 'worker' && PRODUCER[d.role] === b.def.role);

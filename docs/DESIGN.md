@@ -60,7 +60,7 @@ The interface must leave at least 85% of the screen to the battlefield with no d
 
 ## Economy
 
-Cinder is gathered by workers automatically. Ichor comes from a tap building on a well and needs no workers. Cores, halls and forges raise the army cap, so there is no separate supply building. Losing your last core loses the match. A core with no cinder left in reach sifts 2 a second from the ash, so a drained map can still be won.
+Cinder is gathered by workers automatically. Ichor comes from a tap building on a well and needs no workers. Cores, halls and forges raise the army cap, so there is no separate supply building. Losing your last core loses the match. A core with no cinder left in reach sifts 2 a second from the ash, so a drained map can still be won. The computer saves that trickle for siege and flyers, which also use up its ichor.
 
 ## Technical choices
 
@@ -114,7 +114,7 @@ Second round, reworking sample 1 with a closer, lower camera:
 
 ## Balance method
 
-`npm run balance` plays every pairing on every map from both sides. Targets: each faction wins 45 to 55% overall, no single pairing beyond 60%, no side of a map favored, no unfinished matches, and each difficulty beating the one below. This measures AI play only. Human play will need its own adjustments.
+`npm run balance` plays every pairing on every map from both sides. Targets: each faction wins 45 to 55% overall, no single pairing beyond 60%, no side of a map favored, no unfinished matches, and each difficulty beating the one below. A dozen matches per faction says very little: the same map can read 25% one time and 42% the next. Judge a map on at least 100 matches per faction, with new seeds after every change. The distance between the two bases matters most. On Breaker Yards the Bloom did well around 60 cells and poorly from 65. This measures AI play only. Human play will need its own adjustments.
 
 ## Roadmap
 
