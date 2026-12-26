@@ -10,13 +10,27 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<
   for (const c of kids) if (c) e.append(c);
   return e;
 }
-/** Tap and long-press on one button. */
-export function press(e: HTMLElement, tap: () => void, hold?: () => void, release?: () => void) {
-  let timer = 0, held = false;
-  e.addEventListener('pointerdown', () => { held = false; if (hold) timer = window.setTimeout(() => { held = true; hold(); }, 380); });
+/** Dragging out of a button. Positions are in page pixels. */
+export interface Drag { /** Return false to refuse. */ start(): boolean; move(x: number, y: number): void; end(drop: boolean): void }
+const PULL = 14;
+/** Tap, long-press and, if asked for, drag on one button. */
+export function press(e: HTMLElement, tap: () => void, hold?: () => void, release?: () => void, drag?: Drag) {
+  let timer = 0, held = false, id = -1, x = 0, y = 0, pull = false, moved = false;
+  e.addEventListener('pointerdown', v => {
+    if (drag && id >= 0) return; held = moved = false;
+    // Where a drag may still follow, a long press only counts once the finger lifts.
+    if (hold) timer = window.setTimeout(() => { held = true; if (drag) navigator.vibrate?.(8); else hold(); }, 380);
+    if (drag && id < 0 && !v.button) { id = v.pointerId; x = v.clientX; y = v.clientY; try { e.setPointerCapture(id); } catch { /* synthetic events have no capture */ } }
+  });
   const end = () => { clearTimeout(timer); if (held) release?.(); };
-  e.addEventListener('pointerup', end); e.addEventListener('pointercancel', end); e.addEventListener('pointerleave', end);
-  e.addEventListener('click', () => { if (held) { held = false; return; } tap(); });
+  const drop = (v: PointerEvent, ok: boolean) => { if (v.pointerId !== id) return; id = -1; if (pull) { pull = false; if (ok) drag!.move(v.clientX, v.clientY); drag!.end(ok); } };
+  if (drag) e.addEventListener('pointermove', v => {
+    if (v.pointerId !== id) return;
+    if (!moved && Math.hypot(v.clientX - x, v.clientY - y) > PULL) { moved = true; held = false; clearTimeout(timer); pull = drag.start(); }
+    if (pull) drag.move(v.clientX, v.clientY);
+  });
+  e.addEventListener('pointerup', v => { if (drag && held && v.pointerId === id) hold?.(); end(); drop(v, true); }); e.addEventListener('pointercancel', v => { end(); drop(v, false); }); e.addEventListener('pointerleave', end);
+  e.addEventListener('click', () => { if (held || moved) { held = moved = false; return; } tap(); });
   e.addEventListener('contextmenu', v => v.preventDefault());
 }
 const SVG: Record<string, string> = {
@@ -27,6 +41,7 @@ const SVG: Record<string, string> = {
   pause: '<path d="M8 5v14M16 5v14"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', check: '<path d="M4 12l6 6L20 6"/>',
   train: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-5 4-7 8-7s8 2 8 7"/>',
   build: '<path d="M4 20h16M6 20V10l6-5 6 5v10M10 20v-5h4v5"/>',
+  repeat: '<path d="M4 11V9a4 4 0 014-4h11M16 2l3 3-3 3M20 13v2a4 4 0 01-4 4H5M8 22l-3-3 3-3"/>',
   up: '<path d="M5 13l7-7 7 7M5 20l7-7 7 7"/>', home: '<path d="M12 4v3M12 17v3M4 12h3M17 12h3"/><rect x="8" y="8" width="8" height="8" rx="1.5"/>', back: '<path d="M14 5l-7 7 7 7"/>',
 };
 export function glyph(name: string): SVGSVGElement {

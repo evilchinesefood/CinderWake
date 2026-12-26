@@ -53,48 +53,64 @@ export function kit(m: (name: string) => THREE.Material | undefined, q = 1) {
   const G = () => new THREE.Group();
 
   return {
+    // Fighters take a level, 0 to 2, and wear their upgrades: plates and longer guns first, then lit crests in the owner's color.
     // ---- The Compact: salvage plate, treads, work lamps
-    riveter() {
+    riveter(lv = 0) {
       const g = G();
       for (const z of [-0.2, 0.2]) { mv(add(g, box(0.34, 0.09, 0.17), 'dark', 0.03, 0.05, z), 'leg', z > 0 ? 0 : 3.14, 0.4); mv(add(g, box(0.12, 0.3, 0.12), 'steel', -0.04, 0.2, z, 0, 0, 0.25), 'leg', z > 0 ? 0 : 3.14, 0.4); }
       add(g, slab([[-0.36, -0.14], [-0.18, -0.33], [0.2, -0.24], [0.3, 0], [0.2, 0.24], [-0.18, 0.33], [-0.36, 0.14]], 0.3), 'hull', 0, 0.32, 0);
       add(g, box(0.3, 0.12, 0.28), 'paint', -0.08, 0.66, 0); add(g, box(0.05, 0.05, 0.16, 0.01), 'glow', 0.09, 0.665, 0); add(g, box(0.22, 0.06, 0.2, 0.02), 'paint', -0.02, 0.62, 0.33);
       mv(add(g, cyl(0.065, 0.065, 0.72, 14), 'steel', 0.32, 0.5, 0.33, 0, 0, Math.PI / 2), 'gun', -0.14); mv(add(g, cyl(0.095, 0.095, 0.2, 14), 'dark', 0.6, 0.5, 0.33, 0, 0, Math.PI / 2), 'gun', -0.14);
       add(g, box(0.34, 0.19, 0.17), 'hull', 0.04, 0.5, 0.33); add(g, cyl(0.13, 0.13, 0.16, 18), 'trim', -0.12, 0.52, -0.38, Math.PI / 2);
-      add(g, cyl(0.045, 0.06, 0.24, 10), 'dark', -0.32, 0.74, 0.13); return g;
+      add(g, cyl(0.045, 0.06, 0.24, 10), 'dark', -0.32, 0.74, 0.13); 
+      if (lv > 0) { add(g, box(0.09, 0.26, 0.5, 0.02), 'paint', 0.27, 0.48, -0.06, 0, 0, 0.2); add(g, box(0.36, 0.24, 0.07, 0.02), 'paint', 0.04, 0.52, 0.47); mv(add(g, cyl(0.085, 0.085, 0.36, 12), 'steel', 0.84, 0.5, 0.33, 0, 0, Math.PI / 2), 'gun', -0.14); mv(add(g, cyl(0.12, 0.12, 0.09, 12), 'dark', 1.0, 0.5, 0.33, 0, 0, Math.PI / 2), 'gun', -0.14); }
+      if (lv > 1) { mv(add(g, cyl(0.08, 0.08, 0.86, 12), 'steel', 0.42, 0.5, -0.38, 0, 0, Math.PI / 2), 'gun', -0.14); mv(add(g, cyl(0.12, 0.12, 0.09, 12), 'dark', 0.84, 0.5, -0.38, 0, 0, Math.PI / 2), 'gun', -0.14); for (const z of [-0.13, 0.13]) add(g, box(0.34, 0.06, 0.06, 0.02), 'crest', -0.1, 0.74, z); }
+      return g;
     },
-    breaker() {
+    breaker(lv = 0) {
       const g = G(); track(g, -0.3, 0.86); track(g, 0.3, 0.86);
       add(g, slab([[-0.42, -0.26], [0.22, -0.3], [0.22, 0.3], [-0.42, 0.26]], 0.34), 'hull', 0, 0.22, 0); add(g, box(0.3, 0.16, 0.3), 'paint', -0.16, 0.63, 0); add(g, box(0.04, 0.05, 0.2, 0.01), 'glow', 0.0, 0.64, 0);
       for (const z of [-0.2, 0.2]) add(g, cyl(0.04, 0.04, 0.3, 10), 'steel', 0.33, 0.36, z, 0, 0, Math.PI / 2);
       const s = mv(add(g, slab([[0, -0.52], [0.13, -0.38], [0.16, 0], [0.13, 0.38], [0, 0.52], [-0.05, 0.52], [0.06, 0], [-0.05, -0.52]], 0.62), 'hull', 0.44, 0.08, 0), 'gun', 0.16); s.rotation.z = -0.1;
       for (const z of [-0.26, 0, 0.26]) mv(add(g, box(0.05, 0.46, 0.11), 'paint', 0.6, 0.38, z, 0, 0, -0.1), 'gun', 0.16);
-      add(g, cyl(0.045, 0.06, 0.2, 10), 'dark', -0.36, 0.68, -0.14); return g;
+      add(g, cyl(0.045, 0.06, 0.2, 10), 'dark', -0.36, 0.68, -0.14); 
+      if (lv > 0) { for (const z of [-0.45, 0.45]) add(g, slab([[-0.44, -0.03], [0.34, -0.03], [0.4, 0.03], [-0.44, 0.03]], 0.24), 'paint', 0, 0.12, z); mv(add(g, box(0.09, 0.2, 0.82, 0.03), 'hull', 0.46, 0.76, 0, 0, 0, 0.12), 'gun', 0.16); for (const z of [-0.36, 0, 0.36]) mv(add(g, box(0.16, 0.15, 0.13, 0.02), 'steel', 0.57, 0.17, z), 'gun', 0.16); }
+      if (lv > 1) { mv(add(g, box(0.06, 0.07, 0.86, 0.02), 'crest', 0.5, 0.89, 0), 'gun', 0.16); add(g, box(0.34, 0.1, 0.44, 0.03), 'steel', -0.18, 0.75, 0); for (const z of [-0.13, 0.13]) add(g, box(0.26, 0.05, 0.05, 0.01), 'crest', -0.18, 0.82, z); add(g, cyl(0.05, 0.065, 0.3, 10), 'dark', -0.36, 0.74, 0.16); }
+      return g;
     },
-    skiff() {
+    skiff(lv = 0) {
       const g = G();
       add(g, slab([[0.72, 0], [0.1, -0.24], [-0.5, -0.27], [-0.5, 0.27], [0.1, 0.24]], 0.17), 'hull', 0, 0.3, 0); add(g, slab([[0.3, 0], [-0.02, -0.13], [-0.32, -0.11], [-0.32, 0.11], [-0.02, 0.13]], 0.15), 'paint', 0, 0.45, 0);
       add(g, box(0.05, 0.05, 0.12, 0.01), 'glow', 0.12, 0.55, 0);
       for (const z of [-0.36, 0.36]) { add(g, cyl(0.1, 0.13, 0.46, 16), 'dark', -0.24, 0.34, z, 0, 0, Math.PI / 2); add(g, cyl(0.075, 0.075, 0.03, 16), 'glow', -0.48, 0.34, z, 0, 0, Math.PI / 2); }
-      mv(add(g, cyl(0.03, 0.03, 0.4, 8), 'steel', 0.42, 0.27, 0.12, 0, 0, Math.PI / 2), 'gun', -0.12); return g;
+      mv(add(g, cyl(0.03, 0.03, 0.4, 8), 'steel', 0.42, 0.27, 0.12, 0, 0, Math.PI / 2), 'gun', -0.12); 
+      if (lv > 0) { for (const s of [-1, 1]) add(g, slab([[0.2, 0.44 * s], [-0.34, 0.5 * s], [-0.62, 0.78 * s], [-0.46, 0.44 * s]], 0.07, 0.02), 'paint', 0, 0.36, 0); mv(add(g, cyl(0.045, 0.045, 0.6, 8), 'steel', 0.56, 0.27, -0.12, 0, 0, Math.PI / 2), 'gun', -0.12); }
+      if (lv > 1) { add(g, cyl(0.13, 0.16, 0.5, 14), 'dark', -0.4, 0.52, 0, 0, 0, Math.PI / 2); add(g, cyl(0.1, 0.1, 0.03, 14), 'glow', -0.66, 0.52, 0, 0, 0, Math.PI / 2); for (const s of [-1, 1]) add(g, box(0.62, 0.05, 0.05, 0.01), 'crest', 0.28, 0.47, 0.13 * s, 0, 0.27 * s, 0); }
+      return g;
     },
-    pilehammer() {
+    pilehammer(lv = 0) {
       const g = G(); track(g, -0.4, 1.2, 0.32, 0.28); track(g, 0.4, 1.2, 0.32, 0.28);
       add(g, slab([[-0.52, -0.28], [0.44, -0.28], [0.54, 0], [0.44, 0.28], [-0.52, 0.28]], 0.24), 'hull', 0, 0.22, 0); add(g, cyl(0.3, 0.34, 0.16, 24), 'trim', -0.08, 0.52, 0);
       const t = G(); t.position.set(-0.12, 0.6, 0); t.rotation.z = 0.5; g.add(t);
       add(t, box(0.4, 0.3, 0.36), 'hull'); add(t, box(0.3, 0.05, 0.39, 0.02), 'paint', -0.02, 0.14, 0); add(t, cyl(0.13, 0.17, 0.78, 20), 'steel', 0.46, 0, 0, 0, 0, -Math.PI / 2); add(t, cyl(0.185, 0.185, 0.16, 20), 'paint', 0.8, 0, 0, 0, 0, Math.PI / 2); add(t, cyl(0.1, 0.1, 0.02, 20), 'black', 0.885, 0, 0, 0, 0, Math.PI / 2);
       mv(t, 'gun', -0.2, -0.11);
       for (const z of [-0.23, 0.23]) add(g, cyl(0.03, 0.03, 0.44, 8), 'steel', 0.12, 0.62, z, 0, 0, 0.9);
-      add(g, box(0.05, 0.07, 0.16, 0.01), 'glow', 0.5, 0.38, 0); return g;
+      add(g, box(0.05, 0.07, 0.16, 0.01), 'glow', 0.5, 0.38, 0); 
+      if (lv > 0) { for (const z of [-0.57, 0.57]) add(g, slab([[-0.6, -0.03], [0.5, -0.03], [0.58, 0.03], [-0.6, 0.03]], 0.26), 'paint', 0, 0.12, z); mv(add(t, cyl(0.15, 0.13, 0.42, 18), 'steel', 1.06, 0, 0, 0, 0, -Math.PI / 2), 'gun', -0.2, -0.11); mv(add(t, cyl(0.21, 0.21, 0.13, 18), 'dark', 1.24, 0, 0, 0, 0, Math.PI / 2), 'gun', -0.2, -0.11); mv(add(t, cyl(0.12, 0.12, 0.02, 16), 'black', 1.31, 0, 0, 0, 0, Math.PI / 2), 'gun', -0.2, -0.11); }
+      if (lv > 1) { for (const x of [0.3, 0.52, 0.98]) mv(add(t, tor(0.18, 0.032, T, 20), 'crest', x, 0, 0, 0, Math.PI / 2), 'gun', -0.2, -0.11); add(g, box(0.16, 0.26, 0.7, 0.03), 'hull', 0.5, 0.42, 0, 0, 0, 0.35); for (const z of [-0.2, 0, 0.2]) { add(g, cyl(0.075, 0.075, 0.34, 10), 'steel', -0.56, 0.5, z); add(g, sph(0.075, 10, 6), 'molten', -0.56, 0.68, z); } }
+      return g;
     },
-    gallows() {
+    gallows(lv = 0) {
       const g = G();
       add(g, slab([[0.72, -0.1], [0.72, 0.1], [0.05, 0.2], [-0.35, 0.12], [-0.35, -0.12], [0.05, -0.2]], 0.24), 'hull', 0, 0, 0); add(g, box(0.26, 0.11, 0.18), 'paint', 0.2, 0.27, 0); add(g, box(0.04, 0.05, 0.13, 0.01), 'glow', 0.34, 0.27, 0);
       for (const s of [-1, 1]) {
         add(g, slab([[0.02, 0.1 * s], [-0.12, 0.12 * s], [-0.62, 0.66 * s], [-0.36, 0.7 * s]], 0.09), 'hull', 0, 0.09, 0);
         add(g, cyl(0.19, 0.16, 0.18, 22), 'dark', -0.5, 0.13, 0.7 * s); add(g, tor(0.19, 0.035), 'paint', -0.5, 0.22, 0.7 * s, Math.PI / 2); add(g, cyl(0.13, 0.13, 0.02, 20), 'glow', -0.5, 0.03, 0.7 * s);
       }
-      add(g, box(0.06, 0.2, 0.06), 'steel', 0.28, -0.1, 0); mv(add(g, cyl(0.055, 0.055, 0.6, 12), 'steel', 0.4, -0.2, 0, 0, 0, Math.PI / 2), 'gun', -0.16); add(g, box(0.24, 0.14, 0.16), 'dark', 0.24, -0.2, 0); return g;
+      add(g, box(0.06, 0.2, 0.06), 'steel', 0.28, -0.1, 0); mv(add(g, cyl(0.055, 0.055, 0.6, 12), 'steel', 0.4, -0.2, 0, 0, 0, Math.PI / 2), 'gun', -0.16); add(g, box(0.24, 0.14, 0.16), 'dark', 0.24, -0.2, 0); 
+      if (lv > 0) { mv(add(g, cyl(0.07, 0.07, 0.86, 12), 'steel', 0.52, -0.2, 0.17, 0, 0, Math.PI / 2), 'gun', -0.16); add(g, box(0.3, 0.14, 0.16), 'paint', 0.2, -0.2, 0.17); add(g, slab([[0.86, 0], [0.56, -0.17], [0.2, -0.2], [0.2, 0.2], [0.56, 0.17]], 0.08, 0.02), 'paint', 0, 0.2, 0); }
+      if (lv > 1) { for (const s of [-1, 1]) { add(g, tor(0.255, 0.032, T, 22), 'crest', -0.5, 0.17, 0.7 * s, Math.PI / 2); add(g, slab([[0.3, 0.14 * s], [0.02, 0.2 * s], [-0.1, 0.52 * s], [0.06, 0.5 * s]], 0.07, 0.02), 'steel', 0, 0.02, 0); } add(g, slab([[-0.1, -0.02], [-0.5, -0.02], [-0.5, 0.02], [-0.1, 0.02]], 0.3, 0.01), 'paint', 0, 0.2, 0); }
+      return g;
     },
     hauler() {
       const g = G(); track(g, -0.2, 0.6, 0.18, 0.14); track(g, 0.2, 0.6, 0.18, 0.14); add(g, box(0.5, 0.22, 0.34), 'hull', -0.04, 0.27, 0); add(g, box(0.18, 0.16, 0.26), 'paint', 0.08, 0.44, 0); add(g, box(0.03, 0.05, 0.18, 0.01), 'glow', 0.18, 0.45, 0);
@@ -144,30 +160,45 @@ export function kit(m: (name: string) => THREE.Material | undefined, q = 1) {
       for (const z of [-1.18, 1.18]) add(g, cyl(0.1, 0.1, 1.5, 12), 'steel', 0.1, 0.5, z, 0, 0, Math.PI / 2); for (const z of [-1.2, 1.15]) { add(g, cyl(0.03, 0.03, 0.5, 8), 'steel', 1.22, 0.38, z); add(g, sph(0.07, 12, 8), 'glow', 1.22, 0.66, z); } return g;
     },
     // ---- The Bloom: shells, caps, fronds. Rooted sea life, no jaws or claws.
-    husk() {
+    husk(lv = 0) {
       const g = G(); for (let i = 0; i < 9; i++) { const a = (i / 9) * T; add(g, tube([[Math.cos(a) * 0.12, 0.2, Math.sin(a) * 0.12], [Math.cos(a) * 0.3, 0.14, Math.sin(a) * 0.3], [Math.cos(a + 0.25) * 0.42, 0.02, Math.sin(a + 0.25) * 0.42]], 0.042, 10), 'skin'); }
       add(g, lump(0.32, 0.12, 7, 0.95), 'shell', 0, 0.4, 0); for (const [r, y] of [[0.3, 0.5], [0.22, 0.64], [0.12, 0.73]]) add(g, tor(r, 0.05, T, 30), 'paint', 0, y, 0, Math.PI / 2);
-      add(g, sph(0.13, 18, 12), 'core', 0.24, 0.42, 0); add(g, tor(0.15, 0.04, T, 22), 'skin', 0.27, 0.42, 0, 0, Math.PI / 2); return g;
+      add(g, sph(0.13, 18, 12), 'core', 0.24, 0.42, 0); add(g, tor(0.15, 0.04, T, 22), 'skin', 0.27, 0.42, 0, 0, Math.PI / 2); 
+      if (lv > 0) { for (let i = 0; i < 5; i++) { const a = (i / 5) * T + 0.63, h = G(); h.position.set(Math.cos(a) * 0.33, 0.36, Math.sin(a) * 0.33); h.rotation.y = -a; g.add(h); const p = add(h, lump(0.2, 0.08, 4, 0.9, i), 'paint'); p.scale.set(0.42, 1.05, 0.95); p.rotation.z = -0.35; } }
+      if (lv > 1) { for (let i = 0; i < 6; i++) { const a = (i / 6) * T + 0.3; add(g, tube([[Math.cos(a) * 0.12, 0.72, Math.sin(a) * 0.12], [Math.cos(a) * 0.24, 0.92, Math.sin(a) * 0.24], [Math.cos(a) * 0.3, 1.06, Math.sin(a) * 0.3]], 0.034, 8), 'shell'); add(g, sph(0.062, 10, 8), 'crest', Math.cos(a) * 0.31, 1.08, Math.sin(a) * 0.31); } }
+      return g;
     },
-    spitcap() {
+    spitcap(lv = 0) {
       const g = G(); add(g, lathe([[0.24, 0], [0.13, 0.08], [0.09, 0.3], [0.12, 0.46]]), 'skin');
       const c = G(); c.position.set(0.02, 0.46, 0); c.rotation.z = -0.42; g.add(c);
       add(c, lathe([[0, 0.24], [0.14, 0.22], [0.28, 0.13], [0.36, 0], [0.34, -0.05], [0.2, 0.02], [0.04, 0.03]]), 'shell');
       add(c, tor(0.335, 0.035, T, 26), 'paint', 0, 0.02, 0, Math.PI / 2); for (let i = 0; i < 7; i++) { const a = i * 2.4, r = 0.09 + (i % 3) * 0.075; add(c, sph(0.03 + (i % 2) * 0.014, 10, 8), 'spot', Math.cos(a) * r, 0.225 - r * 0.42, Math.sin(a) * r); }
-      add(c, sph(0.09, 14, 10), 'core', 0.33, 0.07, 0); mv(c, 'gun', -0.1, -0.03); for (let i = 0; i < 4; i++) { const a = i * 1.57 + 0.7; add(g, tube([[0, 0.05, 0], [Math.cos(a) * 0.2, 0.05, Math.sin(a) * 0.2], [Math.cos(a) * 0.33, 0, Math.sin(a) * 0.33]], 0.034, 8), 'skin'); } return g;
+      add(c, sph(0.09, 14, 10), 'core', 0.33, 0.07, 0); mv(c, 'gun', -0.1, -0.03); for (let i = 0; i < 4; i++) { const a = i * 1.57 + 0.7; add(g, tube([[0, 0.05, 0], [Math.cos(a) * 0.2, 0.05, Math.sin(a) * 0.2], [Math.cos(a) * 0.33, 0, Math.sin(a) * 0.33]], 0.034, 8), 'skin'); } 
+      if (lv > 0) { add(c, lathe([[0, 0.4], [0.1, 0.38], [0.2, 0.31], [0.24, 0.22], [0.12, 0.24], [0, 0.26]], 24), 'paint'); add(c, tor(0.4, 0.05, T, 26), 'shell', 0, -0.02, 0, Math.PI / 2); mv(c, 'gun', -0.1, -0.03); }
+      if (lv > 1) { for (const s of [-1, 1]) { add(g, tube([[0, 0.12, 0.05 * s], [-0.06, 0.24, 0.26 * s], [0.02, 0.4, 0.36 * s]], 0.05, 10), 'skin'); add(g, lathe([[0, 0.1], [0.12, 0.06], [0.16, 0], [0, 0.01]], 16), 'shell', 0.02, 0.4, 0.36 * s); } for (let i = 0; i < 6; i++) { const a = (i / 6) * T; mv(add(c, sph(0.055, 10, 8), 'crest', Math.cos(a) * 0.3, 0.15, Math.sin(a) * 0.3), 'gun', -0.1, -0.03); } }
+      return g;
     },
-    threadling() {
+    threadling(lv = 0) {
       const g = G(); for (let k = 0; k < 4; k++) { const a = (k / 4) * T, p: Pts = []; for (let i = 0; i <= 8; i++) { const t = i / 8; p.push([0.42 - t * 0.95, 0.17 + Math.sin(t * 7 + a) * 0.075 + 0.05, Math.cos(t * 7 + a) * 0.09 * (1 - t * 0.2) + (t > 0.7 ? (t - 0.7) * Math.sin(a + 0.6) * 0.9 : 0)]); } add(g, tube(p, 0.05 - k * 0.004, 26), k % 2 ? 'paint' : 'shell'); }
-      add(g, sph(0.095, 14, 10), 'core', 0.38, 0.23, 0); return g;
+      add(g, sph(0.095, 14, 10), 'core', 0.38, 0.23, 0); 
+      if (lv > 0) { for (const [x, r] of [[0.24, 0.15], [0.02, 0.17], [-0.2, 0.14]]) { const o = add(g, tor(r, 0.045, T, 18), 'paint', x, 0.24, 0); o.rotation.y = Math.PI / 2; } }
+      if (lv > 1) { for (const s of [-1, 0, 1]) { add(g, tube([[-0.36, 0.26, 0.05 * s], [-0.62, 0.42 + (s ? 0 : 0.12), 0.24 * s], [-0.86, 0.46 + (s ? 0 : 0.2), 0.42 * s]], 0.042, 10), 'shell'); add(g, sph(0.075, 10, 8), 'crest', -0.87, 0.47 + (s ? 0 : 0.2), 0.43 * s); } add(g, sph(0.06, 10, 8), 'crest', 0.16, 0.42, 0); }
+      return g;
     },
-    burstpod() {
+    burstpod(lv = 0) {
       const g = G(); add(g, lump(0.5, 0.1, 5, 0.62, 1), 'shell', 0, 0.3, 0); for (let i = 0; i < 8; i++) { const a = (i / 8) * T; add(g, tube([[Math.cos(a) * 0.36, 0.2, Math.sin(a) * 0.36], [Math.cos(a) * 0.56, 0.12, Math.sin(a) * 0.56], [Math.cos(a + 0.2) * 0.68, 0.02, Math.sin(a + 0.2) * 0.68]], 0.06, 10), 'skin'); }
-      for (const [x, z, r] of [[0.2, -0.2, 0.2], [0.22, 0.2, 0.17], [-0.16, 0.02, 0.24]]) { add(g, lathe([[r * 1.3, 0], [r * 1.02, 0.14], [r * 1.08, 0.22]], 26), 'paint', x, 0.46, z); add(g, sph(r, 20, 14), 'core', x, 0.66, z); } return g;
+      for (const [x, z, r] of [[0.2, -0.2, 0.2], [0.22, 0.2, 0.17], [-0.16, 0.02, 0.24]]) { add(g, lathe([[r * 1.3, 0], [r * 1.02, 0.14], [r * 1.08, 0.22]], 26), 'paint', x, 0.46, z); add(g, sph(r, 20, 14), 'core', x, 0.66, z); } 
+      if (lv > 0) { for (let i = 0; i < 7; i++) { const a = (i / 7) * T + 0.2, h = G(); h.position.set(Math.cos(a) * 0.5, 0.3, Math.sin(a) * 0.5); h.rotation.y = -a; g.add(h); const p = add(h, lump(0.24, 0.07, 4, 0.8, i), i % 2 ? 'shell' : 'paint'); p.scale.set(0.4, 1.05, 0.9); p.rotation.z = -0.5; } }
+      if (lv > 1) { add(g, lathe([[0.16, 0], [0.13, 0.24], [0.17, 0.4]], 18), 'paint', 0.06, 0.66, 0); add(g, sph(0.2, 18, 12), 'core', 0.06, 1.1, 0); for (const [x, z, r] of [[0.2, -0.2, 0.2], [0.22, 0.2, 0.17], [-0.16, 0.02, 0.24]]) add(g, tor(r * 1.12, 0.032, T, 20), 'crest', x, 0.7, z, Math.PI / 2); }
+      return g;
     },
-    driftveil() {
+    driftveil(lv = 0) {
       const g = G(); add(g, lathe([[0, 0.3], [0.2, 0.27], [0.36, 0.13], [0.42, -0.04], [0.37, -0.07], [0.3, 0.04], [0, 0.12]]), 'veil'); add(g, tor(0.41, 0.03, T, 28), 'paint', 0, -0.05, 0, Math.PI / 2); add(g, sph(0.13, 16, 12), 'core', 0, 0.1, 0);
       for (let i = 0; i < 10; i++) { const a = (i / 10) * T, r = 0.34; add(g, tube([[Math.cos(a) * r, -0.03, Math.sin(a) * r], [Math.cos(a) * r * 0.8 - 0.12, -0.24, Math.sin(a) * r * 0.9], [Math.cos(a) * r * 0.6 - 0.36, -0.36 - (i % 3) * 0.06, Math.sin(a) * r * 1.05]], 0.022, 14), 'skin'); }
-      for (let i = 0; i < 8; i++) { const a = (i / 8) * T; add(g, sph(0.035, 8, 6), 'spot', Math.cos(a) * 0.4, -0.04, Math.sin(a) * 0.4); } return g;
+      for (let i = 0; i < 8; i++) { const a = (i / 8) * T; add(g, sph(0.035, 8, 6), 'spot', Math.cos(a) * 0.4, -0.04, Math.sin(a) * 0.4); } 
+      if (lv > 0) { add(g, lathe([[0, 0.46], [0.12, 0.44], [0.2, 0.35], [0.22, 0.27], [0.1, 0.3], [0, 0.32]], 22), 'paint'); add(g, tor(0.46, 0.05, T, 28), 'shell', 0, -0.03, 0, Math.PI / 2); }
+      if (lv > 1) { for (let i = 0; i < 5; i++) { const a = (i / 5) * T + 0.3; add(g, tube([[Math.cos(a) * 0.3, -0.05, Math.sin(a) * 0.3], [Math.cos(a) * 0.34 - 0.2, -0.3, Math.sin(a) * 0.4], [Math.cos(a) * 0.3 - 0.52, -0.42, Math.sin(a) * 0.46]], 0.035, 12), 'shell'); add(g, sph(0.07, 10, 8), 'crest', Math.cos(a) * 0.3 - 0.54, -0.43, Math.sin(a) * 0.47); } add(g, sph(0.075, 10, 8), 'crest', 0, 0.5, 0); }
+      return g;
     },
     heartreef() {
       const g = G();
@@ -209,31 +240,46 @@ export function kit(m: (name: string) => THREE.Material | undefined, q = 1) {
       for (let i = 0; i < 8; i++) { const a = (i / 8) * T; add(g, tube([[Math.cos(a) * 0.95, 0.12, Math.sin(a) * 0.95], [Math.cos(a) * 1.3, 0.12, Math.sin(a) * 1.3], [Math.cos(a - 0.2) * 1.52, 0, Math.sin(a - 0.2) * 1.52]], 0.085, 10), 'shell'); } return g;
     },
     // ---- The Choir: tuned masses and resonant arcs that hang apart from each other
-    dirge() {
+    dirge(lv = 0) {
       const g = G(); add(g, lathe([[0, 0], [0.1, 0.24], [0.27, 0.62], [0.1, 1.0], [0, 1.26]], 6), 'stone'); add(g, sph(0.1, 16, 12), 'core', 0.23, 0.63, 0);
-      for (const s of [0, Math.PI]) { const o = mv(add(g, tor(0.47, 0.06, 1.7, 26), 'paint', 0, 0.63, 0), 'spin', 0, 0, 0.7); o.rotation.set(Math.PI / 2, 0, s - 0.85); } add(g, tor(0.34, 0.018), 'hum', 0, 0.63, 0, Math.PI / 2); return g;
+      for (const s of [0, Math.PI]) { const o = mv(add(g, tor(0.47, 0.06, 1.7, 26), 'paint', 0, 0.63, 0), 'spin', 0, 0, 0.7); o.rotation.set(Math.PI / 2, 0, s - 0.85); } add(g, tor(0.34, 0.018), 'hum', 0, 0.63, 0, Math.PI / 2); 
+      if (lv > 0) { const o = mv(add(g, tor(0.4, 0.055, 4.4, 26), 'paint', 0, 0.98, 0), 'spin', 0, 0, -0.8); o.rotation.set(Math.PI / 2, 0, 0); for (const s of [-1, 1]) mv(add(g, lathe([[0, -0.26], [0.11, -0.05], [0.09, 0.12], [0, 0.34]], 4), 'stone', 0.05, 0.62, 0.36 * s, 0.3 * s), 'drift', 1.4, s, 0.03); }
+      if (lv > 1) { mv(add(g, tor(0.6, 0.032, T, 32), 'crest', 0, 0.36, 0, Math.PI / 2), 'drift', 1.4, 0, 0.05); for (let i = 0; i < 4; i++) { const a = (i / 4) * T + 0.78; mv(add(g, lathe([[0, -0.12], [0.055, 0], [0, 0.18]], 4), 'crest', Math.cos(a) * 0.26, 1.24, Math.sin(a) * 0.26), 'spin', 0, 0, 0.9); } }
+      return g;
     },
-    cantor() {
+    cantor(lv = 0) {
       const g = G(); add(g, lathe([[0, 0.12], [0.13, 0.36], [0.17, 0.6], [0.05, 0.86], [0, 0.92]], 5), 'stone'); add(g, sph(0.075, 14, 10), 'core', 0.12, 0.62, 0);
-      for (const [x, r] of [[0.26, 0.2], [0.42, 0.29]]) { const o = add(g, tor(r, 0.03, 2.4, 22), x < 0.3 ? 'paint' : 'hum', x - 0.12, 0.6, 0); o.rotation.set(0, Math.PI / 2, 0.37); } mv(add(g, tor(0.24, 0.028, 4.4, 26), 'metal', 0, 0.3, 0, Math.PI / 2), 'spin', 0, 0, -1.1); return g;
+      for (const [x, r] of [[0.26, 0.2], [0.42, 0.29]]) { const o = add(g, tor(r, 0.03, 2.4, 22), x < 0.3 ? 'paint' : 'hum', x - 0.12, 0.6, 0); o.rotation.set(0, Math.PI / 2, 0.37); } mv(add(g, tor(0.24, 0.028, 4.4, 26), 'metal', 0, 0.3, 0, Math.PI / 2), 'spin', 0, 0, -1.1); 
+      if (lv > 0) { const o = add(g, tor(0.38, 0.04, 2.4, 24), 'paint', 0.46, 0.6, 0); o.rotation.set(0, Math.PI / 2, 0.37); for (const s of [-1, 1]) mv(add(g, lathe([[0, -0.2], [0.08, -0.04], [0, 0.26]], 4), 'stone', -0.12, 0.62, 0.26 * s, 0.35 * s), 'drift', 1.4, s, 0.03); }
+      if (lv > 1) { mv(add(g, tor(0.36, 0.028, T, 28), 'crest', 0, 0.2, 0, Math.PI / 2), 'drift', 1.4, 0, 0.04); for (let i = 0; i < 3; i++) { const a = (i / 3) * T; mv(add(g, lathe([[0, -0.1], [0.05, 0], [0, 0.17]], 4), 'crest', Math.cos(a) * 0.16, 1.06, Math.sin(a) * 0.16), 'spin', 0, 0, 1.1); } }
+      return g;
     },
-    requiem() {
+    requiem(lv = 0) {
       const g = G(); add(g, lathe([[0, -0.36], [0.13, -0.1], [0.19, 0.1], [0, 0.44]], 6), 'stone', 0, 0, 0, 0, 0, -1.2); add(g, sph(0.12, 16, 12), 'core', 0.08, 0.06, 0);
-      for (const [r, t] of [[0.48, 0.05], [0.7, 0.035]]) { const o = add(g, tor(r, t, 3.5, 36), r < 0.6 ? 'paint' : 'hum', -0.05, 0, 0); o.rotation.set(Math.PI / 2, 0, -1.75); } return g;
+      for (const [r, t] of [[0.48, 0.05], [0.7, 0.035]]) { const o = add(g, tor(r, t, 3.5, 36), r < 0.6 ? 'paint' : 'hum', -0.05, 0, 0); o.rotation.set(Math.PI / 2, 0, -1.75); } 
+      if (lv > 0) { const o = add(g, tor(0.6, 0.045, 3.5, 34), 'paint', -0.05, 0.16, 0); o.rotation.set(Math.PI / 2, 0, -1.75); for (const s of [-1, 1]) mv(add(g, lathe([[0, -0.3], [0.09, -0.05], [0, 0.4]], 4), 'stone', 0.1, 0, 0.32 * s, 0, 0.25 * s, -Math.PI / 2), 'drift', 1.3, s, 0.04); }
+      if (lv > 1) { for (const [x, z] of [[0.36, 0], [-0.5, -0.58], [-0.5, 0.58], [-0.78, 0]]) mv(add(g, lathe([[0, -0.13], [0.065, 0], [0, 0.2]], 4), 'crest', x, 0.1, z), 'drift', 1.3, x * 4, 0.05); const o = add(g, tor(0.8, 0.026, 3.5, 34), 'crest', -0.05, 0.02, 0); o.rotation.set(Math.PI / 2, 0, -1.75); }
+      return g;
     },
     murmur() {
       const g = G(); add(g, lathe([[0, 0.08], [0.17, 0.3], [0.13, 0.46], [0, 0.62]], 5), 'stone'); add(g, sph(0.075, 12, 8), 'core', 0.14, 0.36, 0);
       mv(add(g, tor(0.31, 0.04, 4.2, 24), 'paint', 0, 0.34, 0, Math.PI / 2), 'spin', 0, 0, 1.3); return g;
     },
-    shrill() {
+    shrill(lv = 0) {
       const g = G(); add(g, lathe([[0, -0.3], [0.13, -0.12], [0.16, 0.05], [0, 0.78]], 4), 'stone', 0.06, 0.4, 0, 0, 0, -Math.PI / 2); add(g, sph(0.08, 12, 8), 'core', 0.1, 0.53, 0);
       for (const a of [-0.75, 0, 0.75]) { const f = add(g, lathe([[0, -0.34], [0.05, -0.1], [0.045, 0.1], [0, 0.36]], 4), a ? 'paint' : 'hum', -0.36, 0.42 + (a ? 0 : 0.24), Math.sin(a) * 0.36, 0, 0, 0); f.rotation.set(0, a * 0.8, Math.PI / 2 + (a ? 0.15 : 0.45)); }
-      add(g, tor(0.24, 0.024, 3.4, 22), 'hum', -0.1, 0.4, 0, 0, Math.PI / 2, -0.13); return g;
+      add(g, tor(0.24, 0.024, 3.4, 22), 'hum', -0.1, 0.4, 0, 0, Math.PI / 2, -0.13); 
+      if (lv > 0) { for (const s of [-1, 1]) { const f = add(g, lathe([[0, -0.4], [0.06, -0.1], [0.05, 0.12], [0, 0.44]], 4), 'paint', -0.3, 0.54, 0.36 * s); f.rotation.set(0, 0.5 * s, Math.PI / 2 + 0.42); } add(g, tor(0.32, 0.038, 3.4, 24), 'paint', 0.06, 0.4, 0, 0, Math.PI / 2, -0.13); }
+      if (lv > 1) { add(g, tor(0.36, 0.026, T, 28), 'crest', -0.24, 0.42, 0, 0, Math.PI / 2, 0); for (const s of [-1, 1]) mv(add(g, lathe([[0, -0.16], [0.05, 0], [0, 0.3]], 4), 'crest', 0.42, 0.42, 0.2 * s, 0, 0, -Math.PI / 2), 'drift', 1.7, s, 0.02); }
+      return g;
     },
     /** Siege: a hung bell with one long tuned horn. */
-    knell() {
+    knell(lv = 0) {
       const g = G(); add(g, lathe([[0, 1.02], [0.12, 0.98], [0.2, 0.8], [0.25, 0.5], [0.42, 0.24], [0.4, 0.2], [0.2, 0.42], [0, 0.6]], 12), 'stone'); add(g, sph(0.13, 14, 10), 'core', 0, 0.27, 0); mv(add(g, tor(0.31, 0.024, T, 28), 'hum', 0, 0.42, 0, Math.PI / 2), 'spin', 0, 0, 0.6);
       const r = add(g, tor(0.62, 0.06, 4.9, 38), 'paint', -0.02, 0.62, 0); r.rotation.set(Math.PI / 2, 0, 0.7); mv(add(g, lathe([[0, 0], [0.13, 0.04], [0.09, 0.4], [0.05, 0.75], [0, 0.95]], 6), 'metal', 0.16, 0.66, 0, 0, 0, -Math.PI / 2 + 0.12), 'gun', -0.2);
+      
+      if (lv > 0) { const o = add(g, tor(0.5, 0.05, 4.9, 34), 'paint', -0.02, 0.86, 0); o.rotation.set(Math.PI / 2, 0, 0.7); mv(add(g, tor(0.15, 0.04, T, 18), 'stone', 0.62, 0.72, 0, 0, Math.PI / 2), 'gun', -0.2); mv(add(g, lathe([[0, 0], [0.09, 0.05], [0.05, 0.3], [0, 0.42]], 6), 'metal', 1.0, 0.76, 0, 0, 0, -Math.PI / 2 + 0.12), 'gun', -0.2); }
+      if (lv > 1) { for (const x of [0.8, 1.0]) mv(add(g, tor(0.13, 0.028, T, 16), 'crest', x, 0.74 + (x - 0.8) * 0.12, 0, 0, Math.PI / 2), 'gun', -0.2); mv(add(g, tor(0.74, 0.028, T, 38), 'crest', -0.02, 0.36, 0, Math.PI / 2), 'drift', 1.2, 0, 0.05); for (let i = 0; i < 5; i++) { const a = (i / 5) * T + 0.6; mv(add(g, lathe([[0, -0.2], [0.05, 0], [0, 0.12]], 4), 'stone', Math.cos(a) * 0.46, 0.18, Math.sin(a) * 0.46), 'drift', 1.2, i, 0.04); } }
       return g;
     },
     /** Core: a floating spire inside a broken circle of standing stones. */

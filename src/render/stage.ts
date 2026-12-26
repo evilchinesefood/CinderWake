@@ -4,9 +4,9 @@ import { BUILDINGS, UNITS } from '../sim/data.ts';
 import type { FactionId } from '../sim/data.ts';
 import type { Biome } from './biome.ts';
 import { kit } from './models.ts';
-import { FOG } from './palette.ts';
+import { FOG, PAINT } from './palette.ts';
 import { Post } from './post.ts';
-import { makeSurface, meld, shared } from './surface.ts';
+import { Batch, makeSurface, meld, shared } from './surface.ts';
 import type { Model } from './surface.ts';
 import { paintNoise } from './terrain.ts';
 
@@ -38,8 +38,15 @@ export class Stage {
   private light(s: THREE.Scene): [THREE.HemisphereLight, THREE.DirectionalLight] { const sky = new THREE.HemisphereLight('#a0b0d0', '#3a2f2a', 1.7), warm = new THREE.DirectionalLight('#ff9a5a', 0.6); warm.position.set(11, 5, 8); s.add(sky, warm); return [sky, warm]; }
   /** Lights the scene for one map. */
   mood(b: Biome) {
+    this.bio = b; if (b.veil) { const c = new THREE.Color(b.veil[0]); this.post.veil.set(c.r, c.g, c.b, b.veil[1]); } else this.post.veil.set(0, 0, 0, 0);
     const [sky, warm] = this.amb; this.sun.color.set(b.sun); this.sun.intensity = b.sunK; sky.color.set(b.sky); sky.groundColor.set(b.under); sky.intensity = b.skyK; warm.color.set(b.warm); warm.intensity = b.warmK;
     shared.uFog.value.set(b.fog); this.gl.setClearColor(b.fog, 1); this.post.grade.set(...b.grade); this.post.heat = b.heat;
+  }
+  private bio: Biome | null = null;
+  /** Lifts the light for a moment: lightning, or fire bursting out of the ground. 0 is normal. */
+  flare(k: number) {
+    const b = this.bio, [sky, warm] = this.amb; if (!b) return; const hot = b.storm === 1;
+    this.sun.intensity = b.sunK * (1 + k * (hot ? 0.12 : 1.1)); sky.intensity = b.skyK * (1 + k * (hot ? 0.2 : 1.5)); warm.intensity = b.warmK * (1 + k * (hot ? 1.6 : 0));
   }
   get level() { return TIERS[this.mode === 'high' ? 2 : this.mode === 'light' ? 0 : this.tier]; }
   resize(w: number, h: number) {
@@ -70,13 +77,13 @@ export class Stage {
     const u = UNITS[id], b = BUILDINGS[id], m = this.model(id, (u ?? b).faction);
     return u ? (u.radius * 1.56) / ((m.rx + m.rz) / 2) : (b.size / 2) * (b.faction === 'bloom' ? 1.1 : 0.98) / Math.min(Math.max(m.rx, m.rz), b.faction === 'compact' ? 1.45 : 9); // cables may run past the walls
   }
-  /** Small portrait for buttons, drawn from the real model. */
-  icon(id: string): string {
-    const hit = this.icons.get(id); if (hit) return hit;
-    const f = (UNITS[id] ?? BUILDINGS[id]).faction, m = this.model(id, f), N = 192, rt = new THREE.WebGLRenderTarget(N, N, { samples: 4, type: THREE.HalfFloatType }), flat = new THREE.WebGLRenderTarget(N, N);
-    const s = new THREE.Scene(), mesh = new THREE.Mesh(m.geo, this.surface); mesh.rotation.y = UNITS[id] ? -0.55 : -1.15; s.add(mesh); this.light(s); const sun = new THREE.DirectionalLight('#dbe6ff', 4.6); sun.position.set(-6, 11, 7); s.add(sun);
-    const box = new THREE.Box3().setFromObject(mesh), c = box.getCenter(new THREE.Vector3()), eye = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 60); eye.position.copy(c).add(new THREE.Vector3(0, 12, 12)); eye.lookAt(c); eye.updateMatrixWorld();
-    let r = 0; const v = new THREE.Vector3(), p = m.geo.attributes.position; for (let i = 0; i < p.count; i += 3) { v.fromBufferAttribute(p, i).applyMatrix4(mesh.matrixWorld).applyMatrix4(eye.matrixWorldInverse); r = Math.max(r, Math.abs(v.x), Math.abs(v.y)); }
+  /** Small portrait for buttons, drawn from the real model in its owner's paint: yours, or the enemy's. `alt` is for mirror matches. */
+  icon(id: string, foe = false, alt = false): string {
+    const key = `${id}|${foe}|${alt}`, hit = this.icons.get(key); if (hit) return hit;
+    const f = (UNITS[id] ?? BUILDINGS[id]).faction, m = this.model(id, f, alt), N = 192, rt = new THREE.WebGLRenderTarget(N, N, { samples: 4, type: THREE.HalfFloatType }), flat = new THREE.WebGLRenderTarget(N, N);
+    const s = new THREE.Scene(), one = new Batch(s, m, this.surface, this.depth), yaw = UNITS[id] ? 0.55 : 1.15, turn = new THREE.Matrix4().makeRotationY(-yaw); one.put(0, 0, 0, yaw, 1, { team: new THREE.Color(PAINT[foe ? 1 : 0]), lit: 0.3 }); one.commit(); this.light(s); const sun = new THREE.DirectionalLight('#dbe6ff', 4.6); sun.position.set(-6, 11, 7); s.add(sun);
+    const box = m.geo.boundingBox!.clone().applyMatrix4(turn), c = box.getCenter(new THREE.Vector3()), eye = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 60); eye.position.copy(c).add(new THREE.Vector3(0, 12, 12)); eye.lookAt(c); eye.updateMatrixWorld();
+    let r = 0; const v = new THREE.Vector3(), p = m.geo.attributes.position; for (let i = 0; i < p.count; i += 3) { v.fromBufferAttribute(p, i).applyMatrix4(turn).applyMatrix4(eye.matrixWorldInverse); r = Math.max(r, Math.abs(v.x), Math.abs(v.y)); }
     r *= 1.04; eye.left = eye.bottom = -r; eye.right = eye.top = r; eye.updateProjectionMatrix();
     const { gl } = this, fog = shared.uFogOn.value, tone = new THREE.ShaderMaterial({ uniforms: { t: { value: rt.texture } }, depthTest: false, blending: THREE.NoBlending, vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: 'uniform sampler2D t;varying vec2 u;void main(){vec4 c=texture2D(t,u);vec3 x=c.rgb/max(c.a,.001)*1.15;x=clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);gl_FragColor=vec4(pow(x,vec3(.4545)),c.a);}' });
     const haze = shared.uHaze.value.y; shared.uHaze.value.y = 0; shared.uFogOn.value = 0; gl.setClearColor('#000000', 0); gl.setRenderTarget(rt); gl.clear(); gl.render(s, eye);
@@ -85,12 +92,12 @@ export class Stage {
     const big = document.createElement('canvas'); big.width = big.height = N; const g = big.getContext('2d')!, d = g.createImageData(N, N);
     for (let y = 0; y < N; y++) d.data.set(px.subarray((N - 1 - y) * N * 4, (N - y) * N * 4), y * N * 4); g.putImageData(d, 0, 0);
     const out = document.createElement('canvas'); out.width = out.height = 128; const o = out.getContext('2d')!; o.imageSmoothingQuality = 'high'; o.drawImage(big, 0, 0, 128, 128);
-    for (const x of [rt, flat]) x.dispose(); tone.dispose(); q.geometry.dispose();
-    const url = out.toDataURL(); this.icons.set(id, url); return url;
+    for (const x of [rt, flat, one]) x.dispose(); tone.dispose(); q.geometry.dispose();
+    const url = out.toDataURL(); this.icons.set(key, url); return url;
   }
 }
 let one: Stage | null = null;
 export const stage = (): Stage => (one ??= new Stage());
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 /** Portrait of a unit or building, or a blank one where 3D is unavailable. */
-export function icon(id: string): string { try { return stage().icon(id); } catch { return BLANK; } }
+export function icon(id: string, foe = false, alt = false): string { try { return stage().icon(id, foe, alt); } catch { return BLANK; } }

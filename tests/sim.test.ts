@@ -86,6 +86,35 @@ describe('economy', () => {
     for (const v of [a, a, b, b]) w.issue(0, { t: 'cancel', building: v.id });
     w.issue(0, { t: 'rally', building: b.id, x: a.x + 1, y: a.y + 2 }); train(); expect([a.queue.length, b.queue.length]).toEqual([1, 0]);
   });
+  it('keeps training a unit on repeat until told to stop', () => {
+    const w = world(), c = core(w), n = () => own(w).length; w.teams[0].cinder = 5000;
+    expect(w.issue(0, { t: 'repeat', unit: 'breaker', on: true })).toMatch(/Needs/);
+    expect(w.issue(0, { t: 'repeat', unit: 'husk', on: true })).toBe('Unavailable');
+    expect(w.issue(0, { t: 'repeat', unit: 'hauler', on: true })).toBeNull(); w.step(); expect(c.queue.length).toBe(1);
+    run(w, 40); expect(n()).toBeGreaterThanOrEqual(ECON.startWorkers + 4); expect(c.queue.length).toBe(1);
+    // It stops by itself once every cinder patch near a core has two workers, well before the army cap.
+    run(w, 200); const patches = w.nodes.filter(o => dist(o.x, o.y, c.x, c.y) <= 11).length; expect(n()).toBe(patches * 2); expect(n()).toBeLessThan(w.popCap(0));
+    const u = own(w)[0]; w.units.splice(w.units.indexOf(u), 1); w.byId.delete(u.id); w.step(); expect(c.queue.length).toBe(1);
+    expect(w.issue(0, { t: 'repeat', unit: 'hauler', on: false })).toBeNull(); c.queue.length = 0; run(w, 5); expect(c.queue.length).toBe(0);
+  });
+  it('shares repeat orders between buildings and takes turns between units', () => {
+    const w = world(), d = buildingFor('compact', 'hall'), c = core(w); w.teams[0].cinder = 9000;
+    for (const [x, y] of [[5, -5], [5, 2]]) expect(w.issue(0, { t: 'build', def: d.id, cx: c.cx + x, cy: c.cy + y })).toBeNull();
+    run(w, 45); const halls = w.buildings.filter(v => v.def === d && v.done); expect(halls.length).toBe(2);
+    for (const unit of ['breaker', 'riveter']) w.issue(0, { t: 'repeat', unit, on: true });
+    run(w, 1); expect(halls.map(h => h.queue.map(q => q.id).join()).sort()).toEqual(['breaker', 'riveter']);
+    run(w, 60); const made = (id: string) => own(w).filter(u => u.def.id === id).length; expect(Math.abs(made('breaker') - made('riveter'))).toBeLessThanOrEqual(1); expect(made('breaker')).toBeGreaterThan(2);
+    // Taking back the order a building is on turns that unit's repeat off.
+    const h = halls[0], id = h.queue[0].id; w.issue(0, { t: 'cancel', building: h.id }); expect(w.teams[0].repeat).not.toContain(id);
+  });
+  it('saves up for a costly unit on repeat, but never waits on ichor', () => {
+    const w = world(), t = w.teams[0], c = core(w), put = (r: 'hall' | 'forge', x: number, y: number) => { const d = buildingFor('compact', r); t.cinder = 9000; t.ichor = 9000; expect(w.issue(0, { t: 'build', def: d.id, cx: c.cx + x, cy: c.cy + y })).toBeNull(); run(w, 45); };
+    put('hall', 5, -5); put('forge', 5, 2); for (const u of own(w)) u.order = { t: 'hold' }; t.cinder = 100; t.ichor = 100;
+    w.issue(0, { t: 'repeat', unit: 'pilehammer', on: true }); w.issue(0, { t: 'repeat', unit: 'breaker', on: true });
+    run(w, 1); expect(t.cinder).toBe(100); t.cinder = 140; w.step(); expect(t.cinder).toBe(0);
+    t.cinder = 85; w.step(); expect(t.cinder).toBe(0);
+    t.ichor = 0; for (const b of w.buildings) b.queue.length = 0; t.repeat = ['pilehammer', 'breaker']; t.cinder = 85; w.step(); expect(t.cinder).toBe(0);
+  });
   it('only allows a tap on a well', () => {
     const w = world(), d = buildingFor('compact', 'tap'), o = w.wells[0]; w.teams[0].cinder = 500;
     expect(w.issue(0, { t: 'build', def: d.id, cx: o.x + 3, cy: o.y - 6 })).toBe('Place it on an ichor well');

@@ -18,6 +18,8 @@ const W = 40, H = 44, CX = 21, CZ = 19;
 const PX = 12, PZ = 25;
 /** Horizon and upper sky for each kind of ground. */
 const SKY: Record<Biome['kind'], [string, string, string]> = { 0: ['#46190f', '#090507', '#ff7a38'], 1: ['#6e5b42', '#14151a', '#ffdfae'], 2: ['#22383b', '#04080a', '#a8d8d6'] };
+/** The same three colors in rough weather. */
+const WILDSKY: Record<1 | 2 | 3, [string, string, string]> = { 1: ['#74280f', '#130605', '#ff8a3a'], 2: ['#8c6c40', '#2c2318', '#ffd79a'], 3: ['#122031', '#03060b', '#86acd0'] };
 interface Actor { id: string; x: number; z: number; yaw: number; h: number; k: number; phase: number; roam: number }
 
 export class Diorama {
@@ -27,7 +29,7 @@ export class Diorama {
   /** Stops drawing while a page covers the scene. */
   asleep = false;
 
-  constructor(host: HTMLElement, f: FactionId, map: string) {
+  constructor(host: HTMLElement, f: FactionId, map: string, storm = false) {
     this.host = host; this.s = stage(); this.f = f; this.fx = new Fx(this.s.scene);
     this.dish = new THREE.ShaderMaterial({ depthWrite: false, side: THREE.BackSide, uniforms: { lo: { value: new THREE.Color() }, hi: { value: new THREE.Color() }, sun: { value: new THREE.Color() }, uNoise: shared.uNoise, uTime: shared.uTime },
       vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.);}',
@@ -44,16 +46,16 @@ c+=lo*smoothstep(.5,.72,cl)*exp(-y*4.)*.7;gl_FragColor=vec4(c,1.);}` });
     this.state.needsUpdate = true;
     this.s.onRestore = () => { this.land?.repaint(); this.state.needsUpdate = true; };
     this.s.canvas.classList.add('back'); host.prepend(this.s.canvas); this.watch = new ResizeObserver(() => { this.size(); this.wake(); }); this.watch.observe(host);
-    this.set(f, map); this.size(); this.wake();
+    this.set(f, map, storm); this.size(); this.wake();
   }
   /** Changes who is camped here, and on what ground. */
-  set(f: FactionId, map: string) {
-    if (f === this.f && map === this.map && this.actors.length) return;
-    if (map !== this.map) {
-      this.map = map; const b = (this.bio = biomeOf(map)); this.land?.mesh.removeFromParent(); this.land?.dispose();
+  set(f: FactionId, map: string, storm = false) {
+    const place = `${map}|${storm}`; if (f === this.f && place === this.map && this.actors.length) return;
+    if (place !== this.map) {
+      this.map = place; const b = (this.bio = biomeOf(map, storm)); this.land?.mesh.removeFromParent(); this.land?.dispose();
       const walls: [number, number, number, number][] = [[5, 5.5, 6, 2.6], [20, 3, 7, 2.2], [35, 6, 6, 3], [39, 17, 2.4, 4], [1, 17, 2.6, 3.4]], def = { ...MAPS[0], id: map, w: W, h: H, start: [CX, CZ] as [number, number], walls, nodes: [], wells: [] };
-      this.land = makeTerrain(this.s.gl, buildMap(def), b); this.s.scene.add(this.land.mesh); this.fx.height = this.land.height; this.fx.air = b.air; this.fx.mist = b.mist; this.s.mood(b);
-      const [lo, hi, sun] = SKY[b.kind]; this.dish.uniforms.lo.value.copy(lin(lo)); this.dish.uniforms.hi.value.copy(lin(hi)); this.dish.uniforms.sun.value.copy(lin(sun)); shared.uHazeC.value.copy(lin(lo)); this.s.gl.setClearColor(lo, 1);
+      this.land = makeTerrain(this.s.gl, buildMap(def), b); this.s.scene.add(this.land.mesh); this.fx.height = this.land.height; this.fx.air = b.air; this.fx.mist = b.mist; this.fx.storm = b.storm; this.s.mood(b);
+      const [lo, hi, sun] = b.storm ? WILDSKY[b.storm] : SKY[b.kind]; this.dish.uniforms.lo.value.copy(lin(lo)); this.dish.uniforms.hi.value.copy(lin(hi)); this.dish.uniforms.sun.value.copy(lin(sun)); shared.uHazeC.value.copy(lin(lo)); this.s.gl.setClearColor(lo, 1);
     }
     this.f = f; const B = (r: Parameters<typeof buildingFor>[1], x: number, z: number, yaw: number): Actor => { const id = buildingFor(f, r).id; return { id, x: CX + x, z: CZ + z, yaw, h: 0, k: this.s.scale(id), phase: x, roam: 0 }; };
     const U = (r: Parameters<typeof unitFor>[1], x: number, z: number, yaw = 2.2): Actor => { const id = unitFor(f, r).id; return { id, x: CX + x, z: CZ + z, yaw, h: r === 'flyer' ? 2.3 : 0, k: this.s.scale(id) * 1.15, phase: x * 3 + z, roam: r === 'flyer' ? 1 : 0 }; };
@@ -80,7 +82,7 @@ c+=lo*smoothstep(.5,.72,cl)*exp(-y*4.)*.7;gl_FragColor=vec4(c,1.);}` });
     const key = `${name}|${seed ?? ''}|${fine}`; let b = this.batches.get(key); if (!b) { b = new Batch(this.s.scene, this.s.model(name, this.f, false, seed, fine), this.s.surface, this.s.depth); this.batches.set(key, b); } return b;
   }
   private draw(dt: number) {
-    const { fx, s, cam } = this, tall = this.h > this.w, t = (this.time += dt), blue = lin(PAINT[0]), lit = s.level.shadow > 0; shared.uTime.value = t; shared.uState.value = this.state; shared.uMap.value.set(RIM, RIM, 1 / (W + RIM * 2), 1 / (H + RIM * 2)); shared.uFogOn.value = 0; for (const b of this.batches.values()) b.clear();
+    const { fx, s, cam } = this, tall = this.h > this.w, t = (this.time += dt), blue = lin(PAINT[0]), lit = s.level.shadow > 0; fx.rich = lit; shared.uTime.value = t; shared.uState.value = this.state; shared.uMap.value.set(RIM, RIM, 1 / (W + RIM * 2), 1 / (H + RIM * 2)); shared.uFogOn.value = 0; for (const b of this.batches.values()) b.clear();
     this.glide = Math.min(1, this.glide + dt * 1.4); const ease = this.glide * this.glide * (3 - 2 * this.glide), sway = Math.sin(t * 0.13);
     const at = this.solo ? new THREE.Vector3(PX, 0.95, PZ) : new THREE.Vector3(CX + 0.4, tall ? 1.4 : 1.7, CZ - 1), eye = this.solo ? new THREE.Vector3(PX + 0.4, 2.7, PZ + 7) : new THREE.Vector3(CX - 1.6 + sway * 1.5, 4.1, CZ + (tall ? 17.5 : 12.5)), k = this.glide >= 1 ? 1 : ease * ease;
     if (!this.at.lengthSq()) { this.at.copy(at); this.eye.copy(eye); } this.at.lerp(at, k); this.eye.lerp(eye, k);

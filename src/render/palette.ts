@@ -13,7 +13,7 @@ const lamp = (color: string, k: number) => s('#000000', 0, 1, 0, 0, [color, k]),
 
 const COMMON: Record<string, Surface> = {
   steel: s('#7f8691', 0.6, 0.4, 0.4), dark: s('#34373e', 0.35, 0.62, 0.35), black: s('#050509', 0.1, 0.9, 0), rock: s('#5a5458', 0, 0.85, 0.45), bone: s('#c9baa0', 0, 0.78, 0.4), rust: s('#8a5236', 0.25, 0.74, 0.7, WEAR.trim), slag: s('#1a1718', 0.1, 0.9, 0.5),
-  cinder: s('#d9652b', 0.1, 0.3, 0.3, 0, ['#ff5210', 0.2], true), ichor: lamp('#2f62ff', 1.7), ichorline: lamp('#9dbcff', 2.4), glow: lamp('#ffb765', 4), molten: lamp('#ff5a1c', 3.4),
+  cinder: s('#d9652b', 0.1, 0.3, 0.3, 0, ['#ff5210', 0.2], true), crest: beacon('#ffffff', 1.15), ichor: lamp('#2f62ff', 1.7), ichorline: lamp('#9dbcff', 2.4), glow: lamp('#ffb765', 4), molten: lamp('#ff5a1c', 3.4),
 };
 const FACTION: Record<FactionId, Record<string, Surface>> = {
   compact: { hull: s('#a89870', 0.3, 0.46, 0.34, WEAR.plate), trim: s('#747a84', 0.4, 0.5, 0.45, WEAR.trim), core: lamp('#ffb765', 4), paint: s('#c98a3a', 0.15, 0.5, 0.2, WEAR.team) },

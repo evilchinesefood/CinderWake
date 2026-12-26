@@ -11,6 +11,8 @@ export interface Biome {
   mist: [string, number];
   /** Scenery for high ground inside the map, then for the far edges. */
   high: string[]; edge: string[]; stone: 0 | 1 | 2; mini: [string, string];
+  /** Rough weather: 1 eruption, 2 dust storm, 3 rain. Then a veil of blowing dust over the picture: color and strength. */
+  storm?: 1 | 2 | 3; veil?: [string, number];
 }
 export const BIOMES: Record<string, Biome> = {
   // Black basalt over live fire.
@@ -35,4 +37,19 @@ export const BIOMES: Record<string, Biome> = {
     high: ['tank', 'pipes', 'pylon'], edge: ['tank', 'pylon', 'pipes', 'hulk'], stone: 2, mini: ['#20282a', '#5e6a68'],
   },
 };
-export const biomeOf = (id: string): Biome => BIOMES[id] ?? BIOMES.throat;
+/** The other version of each map. It changes how the place looks and sounds, never how it plays. */
+export const WILD: Record<string, { name: string } & Partial<Biome>> = {
+  throat: {
+    name: 'Eruption', storm: 1, sun: '#ffd0aa', sunK: 3, sky: '#9c94ac', under: '#7a3a22', skyK: 1.6, warm: '#ff6a2a', warmK: 1.35, fog: '#110706', grade: [1.05, 0.99, 0.94],
+    air: { color: '#ff8a34', k: 2.8, add: 1, size: 1.25, rate: 30, wind: [0.6, -0.6, 0.12] }, mist: ['#5c2e24', 0.15], mini: ['#38211d', '#7c584e'], veil: ['#5a2a1c', 0.06],
+  },
+  ossuary: {
+    name: 'Dust storm', storm: 2, sun: '#ffd09a', sunK: 2.9, sky: '#cdb28a', under: '#8a6a44', skyK: 1.6, warm: '#ffb06a', warmK: 0.7, fog: '#171009', grade: [1.08, 0.99, 0.87],
+    air: { color: '#e6c896', k: 0.6, add: 0, size: 0.9, rate: 44, wind: [6.5, 0.05, 1.5] }, mist: ['#b8935c', 0.2], mini: ['#54432e', '#a88c60'], veil: ['#c79a5e', 0.27],
+  },
+  sump: {
+    name: 'Night downpour', storm: 3, sun: '#a4c6ff', sunK: 2.6, sky: '#6d90b4', under: '#1e2832', skyK: 1.55, warm: '#ffa45e', warmK: 0.9, fog: '#04070c', grade: [0.92, 1, 1.12],
+    air: { color: '#a9c9dc', k: 0.5, add: 0.3, size: 0.5, rate: 6, wind: [0.5, -0.6, 0.1] }, mist: ['#4e6a80', 0.15], mini: ['#151d25', '#4a5963'],
+  },
+};
+export const biomeOf = (id: string, storm = false): Biome => { const b = BIOMES[id] ?? BIOMES.throat, w = WILD[id]; return storm && w ? { ...b, ...w } : b; };

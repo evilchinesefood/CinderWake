@@ -32,6 +32,13 @@ A unit deals 50% more damage to the roles it is strong against.
 | Siege | Frontline | Double damage to buildings, splash, cannot hit flyers or anything close |
 | Flyer | Siege, Frontline | Ignores terrain, can hit flyers |
 
+The Train cards apply this table to what you have scouted. Up to two cards get a green edge and a small red portrait of the enemy they beat.
+
+## Controls that save taps
+
+- **Repeat.** Every building that can make the unit keeps making it. With several units on repeat they take turns. Repeat waits for cinder and for room under the army cap, skips a unit that lacks ichor, and pauses workers once every nearby cinder patch has two. The computer opponent does not use it.
+- **Drag to send.** Dragging from Army or a squad number sends that group to the ground, an enemy or a spot on the minimap. Going back to the buttons cancels.
+
 ## Economy
 
 Cinder is gathered by workers automatically. Ichor comes from a tap building on a well and needs no workers. Cores, halls and forges raise the army cap, so there is no separate supply building. Losing your last core loses the match.
@@ -48,8 +55,12 @@ Cinder is gathered by workers automatically. Ichor comes from a tap building on 
 - **Reading a fight.** Units are lit more than the ground, with a bright edge from behind. Paint on the armor itself is blue for you and red for the enemy, whatever the faction. Rings only back that up.
 - **Three places.** `src/render/biome.ts` gives each map its ground, light, air and scenery. The Throat is black rock over live fire, Ossuary Flats is pale silt and giant ribs, and The Sump is rust and standing water. Big scenery stands only where nobody can walk.
 - **Damage and wreckage.** Units leave burnt bodies and pieces that bounce and settle. Buildings char, buckle and burn as they lose health, then collapse in stages. All of it is only drawing: the match rules never see it.
+- **Marks of battle.** Tracks, footprints, burns and craters are stamped into one texture over the whole map (`src/render/prints.ts`), so they last all match and cost nothing once made. Enemies leave tracks only where you can see them.
+- **Upgrades.** Fighters wear their level: extra plates and longer guns first, then lit crests and more parts. Workers do not change.
+- **The ending.** The view flies to the last core, slows down while it collapses, and the losing side goes dark from the middle outward. A tap skips it. People whose device asks for less motion get a cut instead of the flight.
 - **Bases.** Compact ground is plated, Choir ground is laid with carved stone, Bloom ground is mire. Cranes run and lamps brighten while a building works, and its door opens when a unit comes out.
 - **Weather.** Embers, dust or drizzle, low mist, slow cloud shadows and heat shimmer. Mist, cloud shadows and shimmer are skipped on the light setting.
+- **Rough weather.** Each map has a second version, picked under the map: an eruption, a dust storm or a night downpour. It changes light, ground, sky, air and sound, never the rules. Lightning is soft and at least nine seconds apart, and is off for people whose device asks for less motion.
 - **Menus.** The home screen is a live camp of the faction and map you picked last. A device too slow for it gets a still picture. Browsers without 3D get a painted one.
 - **Shake.** Big blasts shake the view a little. It can be turned off on the home screen or the pause panel, and starts off for people whose device asks for less motion.
 

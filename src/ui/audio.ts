@@ -1,6 +1,6 @@
 /** All sound is synthesized, so there are no audio files to download. */
-type Name = 'tap' | 'order' | 'deny' | 'trained' | 'built' | 'alert' | 'shot' | 'blast' | 'death' | 'win' | 'lose' | 'upgrade';
-let ctx: AudioContext | null = null, master: GainNode, noise: AudioBuffer, drone: GainNode | null = null;
+type Name = 'tap' | 'order' | 'deny' | 'trained' | 'built' | 'alert' | 'shot' | 'blast' | 'death' | 'win' | 'lose' | 'upgrade' | 'fall' | 'thunder' | 'rumble';
+let ctx: AudioContext | null = null, master: GainNode, noise: AudioBuffer, drone: GainNode | null = null, bed: { g: GainNode; s: AudioBufferSourceNode } | null = null;
 let on = true;
 const last: Partial<Record<Name, number>> = {};
 const GAP: Partial<Record<Name, number>> = { shot: 0.07, death: 0.09, blast: 0.12, trained: 0.3, alert: 6 };
@@ -10,7 +10,7 @@ export function unlock() {
   try {
     if (!ctx) {
       ctx = new AudioContext(); master = ctx.createGain(); master.gain.value = on ? 0.5 : 0; master.connect(ctx.destination);
-      noise = ctx.createBuffer(1, ctx.sampleRate * 0.6, ctx.sampleRate);
+      noise = ctx.createBuffer(1, ctx.sampleRate * 2.5, ctx.sampleRate);
       const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     }
     if (ctx.state !== 'running') void ctx.resume().catch(() => {});
@@ -27,7 +27,7 @@ function tone(f0: number, f1: number, len: number, vol: number, type: Oscillator
 }
 function hiss(freq: number, len: number, vol: number) {
   const t = ctx!.currentTime, s = ctx!.createBufferSource(), f = ctx!.createBiquadFilter(), g = ctx!.createGain();
-  s.buffer = noise; f.type = 'lowpass'; f.frequency.setValueAtTime(freq, t); f.frequency.exponentialRampToValueAtTime(80, t + len);
+  s.buffer = noise; s.loop = len > 2.4; f.type = 'lowpass'; f.frequency.setValueAtTime(freq, t); f.frequency.exponentialRampToValueAtTime(80, t + len);
   g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
   s.connect(f).connect(g).connect(master); s.start(t); s.stop(t + len);
 }
@@ -47,13 +47,23 @@ export function play(n: Name, vol = 1) {
     case 'shot': tone(700 + Math.random() * 300, 160, 0.06, 0.05 * vol, 'sawtooth'); break;
     case 'blast': hiss(900, 0.4, 0.4 * vol); tone(90, 34, 0.35, 0.3 * vol); break;
     case 'death': hiss(1600, 0.16, 0.16 * vol); break;
+    case 'fall': hiss(520, 3.4, 0.42); tone(74, 26, 3, 0.34); tone(51, 30, 3.2, 0.12, 'sawtooth'); break;
+    case 'thunder': hiss(420, 2.8, 0.34); tone(58, 27, 2, 0.16); break;
+    case 'rumble': hiss(170, 2.6, 0.5); tone(41, 25, 2.2, 0.2); break;
     case 'win': [220, 277, 330, 440].forEach((f, i) => tone(f, f, 0.9, 0.13, 'triangle', i * 0.16)); break;
     case 'lose': [220, 196, 165, 110].forEach((f, i) => tone(f, f * 0.97, 0.9, 0.14, 'triangle', i * 0.22)); break;
   }
 }
-/** Low background hum during a match. */
-export function ambience(v: boolean) {
+/** Weather: which part of the noise you hear, and how loud. Fire rumbles, sand hisses past, rain patters. */
+const WEATHER: Record<1 | 2 | 3, [BiquadFilterType, number, number]> = { 1: ['lowpass', 85, 0.3], 2: ['bandpass', 420, 0.075], 3: ['highpass', 1500, 0.028] };
+/** Low background hum during a match, with the weather over it. */
+export function ambience(v: boolean, storm?: 1 | 2 | 3) {
   if (!ctx) return;
+  if (bed) { bed.g.gain.setTargetAtTime(0, ctx.currentTime, 0.4); bed.s.stop(ctx.currentTime + 2); bed = null; }
+  if (v && storm) {
+    const [type, f, k] = WEATHER[storm], s = ctx.createBufferSource(), q = ctx.createBiquadFilter(), g = ctx.createGain(); s.buffer = noise; s.loop = true; q.type = type; q.frequency.value = f; q.Q.value = 0.6;
+    g.gain.value = 0; g.gain.setTargetAtTime(k, ctx.currentTime, 2); s.connect(q).connect(g).connect(master); s.start(); bed = { g, s };
+  }
   if (v && !drone) {
     drone = ctx.createGain(); drone.gain.value = 0; drone.gain.setTargetAtTime(0.05, ctx.currentTime, 3);
     const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 170; f.connect(drone); drone.connect(master);

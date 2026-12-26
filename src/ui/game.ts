@@ -5,6 +5,7 @@ import type { BuildingDef, FactionId, UnitDef } from '../sim/data.ts';
 import type { MapDef } from '../sim/map.ts';
 import { World, dist } from '../sim/world.ts';
 import type { Building, Command, Entity, Team, Unit } from '../sim/world.ts';
+import { biomeOf } from '../render/biome.ts';
 import { FOE, FRIEND, GOLD, ORE, Renderer } from '../render/renderer.ts';
 import type { ViewState } from '../render/renderer.ts';
 import { icon } from '../render/stage.ts';
@@ -12,24 +13,26 @@ import { ambience, play, suspend } from './audio.ts';
 import { shakeButton } from './menu.ts';
 import { fullScreen } from './screen.ts';
 import { el, glyph, press, store } from './dom.ts';
+import type { Drag } from './dom.ts';
 import { attachInput } from './input.ts';
 
-export interface MatchSetup { mine: FactionId; theirs: FactionId; level: Level; map: MapDef; seed: number }
+export interface MatchSetup { mine: FactionId; theirs: FactionId; level: Level; map: MapDef; /** The map's rough-weather version. Looks and sound only. */ storm?: boolean; seed: number }
 export interface MatchResult { won: boolean; time: number; stats: World['teams'][0]['stats'] }
-interface Card { root: HTMLButtonElement; count: HTMLElement; id: string; key: string }
+interface Card { slot: HTMLElement; root: HTMLButtonElement; count: HTMLElement; /** Tiny enemy portrait: what this unit is good against right now. */ foe: HTMLImageElement; again: HTMLButtonElement | null; id: string; key: string }
 
 const ME: Team = 0;
 const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 
 export class Game {
-  world: World; ai: AI; r: Renderer; view: ViewState = { me: ME, selected: new Set(), ghost: null, box: null };
+  world: World; ai: AI; r: Renderer; view: ViewState = { me: ME, selected: new Set(), ghost: null, box: null, send: null };
   root: HTMLElement; paused = false; ended = false;
   private squads: number[][] = [[], [], []];
   private acc = 0; private last = 0; private raf = 0; private hudT = 0; private detach: () => void; private ro: ResizeObserver;
   private cards: Card[] = []; private pings: { x: number; y: number; t: number }[] = [];
-  private toastT = 0; private tip = 0; private tipsOn = !store.get('tipsDone', false); private panned = 0; private overT = 0;
+  private toastT = 0; private tip = 0; private tipsOn = !store.get('tipsDone', false); private panned = 0; private overT = 2.2; private shown = false; private skipAt = 0;
   private ui: Record<string, HTMLElement> = {}; private mini: HTMLCanvasElement; private squadBtns: HTMLElement[] = [];
   private onExit: (r: MatchResult | null) => void; private lastAll = 0; private homeAt = 0; private jump: [number, number] | null = null; private open: 'train' | 'build' | null = null; private lastSquad = [0, 0, 0]; private selKey = '';
+  /** Enemy fighters seen and not yet known dead. */ private foes = new Map<number, UnitDef>(); private finger: [number, number] = [0, 0]; private loose = false;
   private keys = (e: KeyboardEvent) => this.key(e);
   private vis = () => { if (document.hidden && !this.ended) this.setPaused(true); suspend(document.hidden); };
 
@@ -37,10 +40,10 @@ export class Game {
     this.onExit = onExit;
     this.world = new World(s.map, [s.mine, s.theirs], s.seed);
     this.ai = new AI(this.world, 1, s.level, s.seed);
-    this.r = new Renderer(this.world, this.view); const canvas = this.r.canvas;
+    this.r = new Renderer(this.world, this.view, s.storm); const canvas = this.r.canvas; this.r.cue = play;
     this.mini = el('canvas', { class: 'mini', width: s.map.w * 4, height: s.map.h * 4 });
     this.mini.style.aspectRatio = `${s.map.w}/${s.map.h}`;
-    this.root = el('div', { class: 'game', style: `--fac:${FACTIONS[s.mine].color}` }, canvas, this.r.over, this.buildHud(s.mine));
+    this.root = el('div', { class: 'game', style: `--fac:${FACTIONS[s.mine].color}` }, canvas, this.r.over, this.buildHud(s.mine), this.ui.fin = el('div', { class: 'fin', hidden: true, role: 'status' }));
     host.append(this.root); this.r.resize();
     const core = this.world.buildings.find(b => b.team === ME)!;
     // Show the base and the ground around it: at least 14 tiles tall and 14 wide.
@@ -60,7 +63,7 @@ export class Game {
     this.ro.observe(canvas);
     addEventListener('keydown', this.keys);
     document.addEventListener('visibilitychange', this.vis);
-    ambience(true);
+    ambience(true, biomeOf(s.map.id, s.storm).storm);
     this.setTab(null); this.showTip();
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
@@ -76,13 +79,15 @@ export class Game {
   private frame = (now: number) => {
     this.raf = requestAnimationFrame(this.frame);
     const dt = Math.min(0.1, (now - this.last) / 1000); this.last = now;
-    if (!this.paused) {
+    if (!this.paused && !this.ended) {
       this.acc += dt;
       let n = 0;
-      while (this.acc >= 1 / TICK && n++ < 4) { this.tick(); this.acc -= 1 / TICK; }
+      while (this.acc >= 1 / TICK && n++ < 4 && !this.ended) { this.tick(); this.acc -= 1 / TICK; }
       if (n >= 4) this.acc = 0;
     }
-    this.r.draw(this.paused ? 1 : Math.min(1, this.acc * TICK), dt);
+    if (this.view.send) this.steer(dt);
+    this.r.calm = this.paused || this.shown;
+    this.r.draw(this.paused || this.ended ? 1 : Math.min(1, this.acc * TICK), dt);
     if ((this.hudT -= dt) <= 0) {
       this.hudT = 0.12; this.updateHud();
       for (const p of this.pings) p.t += 0.12;
@@ -90,9 +95,9 @@ export class Game {
       this.r.minimap(this.mini, this.pings);
     }
     if (this.toastT > 0 && (this.toastT -= dt) <= 0) this.ui.toast.classList.remove('show');
-    if (this.overT > 0 && (this.overT -= dt) <= 0) {
-      const ts = this.world.teams[ME];
-      this.onExit({ won: this.world.winner === ME, time: this.world.tick / TICK, stats: ts.stats });
+    if (this.ended && !this.shown && (this.r.ending ? this.r.settled : (this.overT -= dt) <= 0)) {
+      const ts = this.world.teams[ME], won = this.world.winner === ME; this.shown = true; play(won ? 'win' : 'lose'); this.ui.fin.remove();
+      this.onExit({ won, time: this.world.tick / TICK, stats: ts.stats });
     }
   };
   /** Advance one simulation step and react to what happened in it. */
@@ -101,10 +106,10 @@ export class Game {
     this.ai.step(); w.step();
     const ev = w.events; w.events = [];
     this.r.consume(ev);
-    const cam = this.r.cam;
+    const cam = this.r.cam, last = ev.some(e => e.k === 'over');
     for (const e of ev) {
       if (e.k === 'over') { this.finish(e.winner === ME); continue; }
-      if (e.k === 'upgraded') { if (e.team === ME) { play('upgrade'); this.toast('Upgrade complete'); } continue; }
+      if (e.k === 'upgraded') { if (e.team === ME) { play('upgrade'); this.toast(`Upgrade ${w.teams[ME].upgrade} complete. Every fighter just got stronger.`, 2.6); } continue; }
       const x = e.k === 'shot' ? e.x1 : e.x, y = e.k === 'shot' ? e.y1 : e.y;
       if (e.k === 'alert') {
         if (e.team === ME && !this.onScreen(x, y)) {
@@ -112,6 +117,8 @@ export class Game {
         }
         continue;
       }
+      // The last core has its own sounds, in step with the slow collapse.
+      if (last && e.k === 'death' && e.building) continue;
       if (e.team === ME && e.k === 'built') { play('built'); this.toast(`${BUILDINGS[e.def].name} complete`); }
       else if (e.team === ME && e.k === 'trained') play('trained');
       else if (w.teams[ME].visible[w.cell(x, y)]) {
@@ -121,14 +128,20 @@ export class Game {
     }
     for (const id of this.view.selected) if (!w.byId.has(id)) this.view.selected.delete(id);
     if (this.view.ghost && w.tick % 5 === 0) this.checkGhost();
+    if (w.tick % 5 === 0) {
+      for (const u of w.units) if (u.team !== ME && u.def.role !== 'worker' && w.canSee(ME, u)) this.foes.set(u.id, u.def);
+      for (const id of this.foes.keys()) if (!w.byId.has(id)) this.foes.delete(id);
+    }
   }
   private finish(won: boolean) {
-    this.ended = true; this.view.ghost = null; this.overT = 2.2; this.ui.tip.hidden = true; play(won ? 'win' : 'lose');
-    this.toast(won ? 'Enemy core destroyed' : 'Your last core has fallen', 3);
+    this.ended = true; this.view.ghost = this.view.box = this.view.send = null; this.view.selected.clear(); this.ui.tip.hidden = true; this.root.classList.add('ending'); this.skipAt = performance.now() + 1100; this.detach(); this.detach = () => {};
+    this.ui.fin.append(el('strong', {}, won ? 'Their last core is coming down' : 'Your last core is coming down'), el('span', {}, 'Tap to skip')); this.ui.fin.hidden = false;
+    this.root.addEventListener('pointerdown', () => this.skip());
   }
+  private skip() { if (this.ended && !this.shown && performance.now() > this.skipAt) this.r.settle(); }
   setPaused(v: boolean) {
     if (this.ended) return;
-    this.paused = v; this.ui.pause.hidden = !v;
+    this.paused = v; this.ui.pause.hidden = !v; this.view.send = null;
   }
 
   // ---------------------------------------------------------------- commands
@@ -141,6 +154,7 @@ export class Game {
   look(x: number, y: number, glide = false) { this.r.cam.look(x, y, glide); }
   /** Tell the camera which strips of the screen are covered. */
   private insets() {
+    if (this.ended) return;
     const h = this.root.clientHeight, box = (e: HTMLElement) => e.getBoundingClientRect(), base = box(this.root).top;
     this.r.cam.top = box(this.ui.res).bottom - base; this.r.cam.bottom = Math.max(0, h - (box(this.ui.menu).top - base)); this.r.cam.clamp();
   }
@@ -163,25 +177,63 @@ export class Game {
 
   private onScreen(x: number, y: number, h = 0) { const c = this.r.cam, [sx, sy] = c.toScreen(x, y, h); return sx > 0 && sy > 0 && sx < c.vw && sy < c.vh; }
 
+  /** What stands under a screen point, with `px` of forgiveness around units. */
+  private under(sx: number, sy: number, mine: boolean, px: number): Entity | null {
+    const cam = this.r.cam, w = this.world; let best: Entity | null = null, bd = Infinity;
+    for (const u of w.units) {
+      if ((u.team === ME) !== mine || (!mine && !w.canSee(ME, u))) continue;
+      const [ux, uy] = cam.toScreen(u.x, u.y, this.r.lift(u)), d = dist(sx, sy, ux, uy) - u.def.radius * cam.zoom * 1.15 - px;
+      if (d < 0 && d < bd) { bd = d; best = u; }
+    }
+    // Buildings stand up off the map, so a tap on a wall or roof counts too.
+    if (!best) for (const h of [0, 0.7]) { const [bx, by] = cam.toWorld(sx, sy, h); for (const b of w.buildings) if (!best && (b.team === ME) === mine && (mine || w.canSee(ME, b)) && Math.abs(bx - b.x) < b.def.size / 2 && Math.abs(by - b.y) < b.def.size / 2) best = b; }
+    return best;
+  }
+  private strike(ids: number[], foe: Entity) { if (this.do({ t: 'attack', ids, target: foe.id })) this.r.fx.ping(foe.x, foe.y, FOE, 1.3); }
+
+  // ---------------------------------------------------------------- drag to send
+
+  /** Dragging a group's button onto the map sends that group there. */
+  private sender(group: () => number[], none: string): Drag {
+    return {
+      start: () => {
+        const ids = group(); if (this.ended || this.paused) return false;
+        if (!ids.length) { this.toast(none); play('deny'); return false; }
+        this.view.send = { ids, x: 0, y: 0, foe: 0, on: false, fx: 0, fy: 0 }; this.loose = false; navigator.vibrate?.(8); return true;
+      },
+      move: (x, y) => { const b = this.root.getBoundingClientRect(); this.finger = [x - b.left, y - b.top]; this.aim(); },
+      end: drop => {
+        const s = this.view.send; this.view.send = null; if (!s || !drop || !s.on) return;
+        const ids = s.ids.filter(id => this.world.byId.has(id)), foe = s.foe ? this.world.byId.get(s.foe) : undefined; if (!ids.length) return;
+        this.setTab(null); this.select(ids);
+        if (foe) this.strike(ids, foe); else if (this.do({ t: 'move', ids, x: s.x, y: s.y, run: false })) this.r.fx.ping(s.x, s.y, GOLD);
+      },
+    };
+  }
+  /** Works out what the finger is over: the buttons it came from (which cancels), the minimap, an enemy or open ground. */
+  private aim() {
+    const s = this.view.send; if (!s) return;
+    const [x, y] = this.finger, w = this.world, base = this.root.getBoundingClientRect(), over = (e: HTMLElement, m: number) => { const b = e.getBoundingClientRect(), l = b.left - base.left, t = b.top - base.top; return b.width && x > l - m && x < l + b.width + m && y > t - m && y < t + b.height + m ? [(x - l) / b.width, (y - t) / b.height] : null; };
+    const map = over(this.mini, 4); s.fx = x; s.fy = y; s.foe = 0; s.on = !over(this.ui.army, 6) && (!!map || ![this.ui.res, this.ui.nav, this.ui.menu, this.ui.acts, this.ui.cards].some(e => over(e, 0)));
+    if (map) { s.x = Math.max(0, Math.min(1, map[0])) * w.map.w; s.y = Math.max(0, Math.min(1, map[1])) * w.map.h; return map; }
+    const foe = this.under(x, y, false, 16); if (foe) { s.foe = foe.id; s.x = foe.x; s.y = foe.y; } else { const [wx, wy] = this.r.cam.toWorld(x, y); s.x = Math.max(0, Math.min(w.map.w, wx)); s.y = Math.max(0, Math.min(w.map.h, wy)); }
+    return null;
+  }
+  /** Holding a dragged group against the edge of the screen scrolls the view. */
+  private steer(dt: number) {
+    const c = this.r.cam, [x, y] = this.finger, m = 30, ex = x < m ? x - m : Math.max(0, x - c.vw + m), ey = y < m ? y - m : Math.max(0, y - c.vh + m), map = this.aim();
+    // The buttons sit at an edge themselves, so this waits until the finger has been out in the open.
+    if (!ex && !ey) this.loose = true; else if (this.loose && !map && this.view.send!.on) c.pan(-ex * dt * 15, -ey * dt * 15);
+  }
+
   private tap(sx: number, sy: number, dbl: boolean) {
     if (this.ended) return;
-    const cam = this.r.cam, [x, y] = cam.toWorld(sx, sy), w = this.world, z = cam.zoom;
+    const [x, y] = this.r.cam.toWorld(sx, sy), w = this.world;
     if (this.view.ghost) { this.moveGhost(x, y); play('tap'); return; }
     const some = this.picked().length > 0;
+    if (some) { const foe = this.under(sx, sy, false, 16); if (foe) { this.strike([...this.view.selected], foe); return; } }
     // With an army selected, near misses should give an order, not grab one unit.
-    const find = (mine: boolean, px: number): Entity | null => {
-      let best: Entity | null = null, bd = Infinity;
-      for (const u of w.units) {
-        if ((u.team === ME) !== mine || (!mine && !w.canSee(ME, u))) continue;
-        const [ux, uy] = cam.toScreen(u.x, u.y, this.r.lift(u)), d = dist(sx, sy, ux, uy) - u.def.radius * z * 1.15 - px;
-        if (d < 0 && d < bd) { bd = d; best = u; }
-      }
-      // Buildings stand up off the map, so a tap on a wall or roof counts too.
-      if (!best) for (const h of [0, 0.7]) { const [bx, by] = cam.toWorld(sx, sy, h); for (const b of w.buildings) if (!best && (b.team === ME) === mine && (mine || w.canSee(ME, b)) && Math.abs(bx - b.x) < b.def.size / 2 && Math.abs(by - b.y) < b.def.size / 2) best = b; }
-      return best;
-    };
-    if (some) { const foe = find(false, 16); if (foe) { if (this.do({ t: 'attack', ids: [...this.view.selected], target: foe.id })) this.r.fx.ping(foe.x, foe.y, FOE, 1.3); return; } }
-    const own = find(true, some ? 3 : 18);
+    const own = this.under(sx, sy, true, some ? 3 : 18);
     // Units crowd the spot they were sent to, so tapping one that is already selected orders the ground beneath it.
     if (own && !(own.kind === 'unit' && this.view.selected.size > 1 && this.view.selected.has(own.id))) {
       const workers = this.picked().filter(u => u.def.role === 'worker').map(u => u.id);
@@ -305,20 +357,21 @@ export class Game {
     u.info = el('div', { class: 'info', hidden: true });
     u.sel = el('div', { class: 'sel', hidden: true });
     u.cards = el('div', { class: 'cards' });
-    u.tTrain = btn('tab', 'train', 'Train', () => { this.setTab(this.open === 'train' ? null : 'train'); play('tap'); });
+    u.tTrain = btn('tab', 'train', 'Train', () => { this.setTab(this.open === 'train' ? null : 'train'); play('tap'); }); u.busy = el('em', { hidden: true, 'aria-label': 'Repeat is on' }, glyph('repeat')); u.tTrain.append(u.busy);
     u.tBuild = btn('tab', 'build', 'Build', () => { this.setTab(this.open === 'build' ? null : 'build'); play('tap'); });
     u.menu = el('div', { class: 'tabs' }, u.tTrain, u.tBuild);
     u.dock = el('div', { class: 'dock' }, u.info, u.sel, u.cards);
     u.ghost = el('div', { class: 'ghost', hidden: true }, el('p', {}, 'Drag or tap to position'),
       btn('no', 'close', 'Cancel', () => { this.view.ghost = null; this.updateHud(); }), btn('yes', 'check', 'Build here', () => this.confirmGhost()));
-    this.squadBtns = [0, 1, 2].map(i => { const b = el('button', { class: 'squad', type: 'button', 'aria-label': `Squad ${i + 1}` }, el('b', {}, String(i + 1)), el('span')); press(b, () => this.squad(i), () => this.setSquad(i)); return b; });
-    u.army = el('div', { class: 'row' }, ...this.squadBtns,
-      btn('big all', 'all', 'Army', () => {
-        const ids = this.army().map(v => v.id), now = performance.now();
-        if (!ids.length) { this.toast('No army yet. Train some units.'); return; }
-        if (now - this.lastAll < 400) this.center(ids);
-        this.lastAll = now; this.setTab(null); this.select(ids); play('tap');
-      }));
+    this.squadBtns = [0, 1, 2].map(i => { const b = el('button', { class: 'squad', type: 'button', 'aria-label': `Squad ${i + 1}` }, el('b', {}, String(i + 1)), el('span')); press(b, () => this.squad(i), () => this.setSquad(i), undefined, this.sender(() => this.squads[i].filter(id => this.world.byId.has(id)), `Squad ${i + 1} is empty`)); return b; });
+    const all = el('button', { class: 'big all', type: 'button' }, glyph('all'), el('span', {}, 'Army'));
+    press(all, () => {
+      const ids = this.army().map(v => v.id), now = performance.now();
+      if (!ids.length) { this.toast('No army yet. Train some units.'); return; }
+      if (now - this.lastAll < 400) this.center(ids);
+      this.lastAll = now; this.setTab(null); this.select(ids); play('tap');
+    }, undefined, undefined, this.sender(() => this.army().map(v => v.id), 'No army yet. Train some units.'));
+    u.army = el('div', { class: 'row' }, ...this.squadBtns, all);
     u.acts = el('div', { class: 'row acts', hidden: true },
       btn('big', 'hold', 'Hold', () => { const ids = this.actors(); if (ids.length && this.do({ t: 'hold', ids })) this.toast('Holding position'); }),
       btn('big ret', 'retreat', 'Retreat', () => this.retreat()),
@@ -331,7 +384,7 @@ export class Game {
     mini.addEventListener('pointerdown', e => { e.preventDefault(); mini.setPointerCapture(e.pointerId); jump(e); });
     mini.addEventListener('pointermove', e => { if (e.buttons) jump(e); });
     void f;
-    return el('div', { class: 'hud' }, el('div', { class: 'top' }, u.res, el('div', { class: 'nav' }, btn('round', 'home', 'Go to base', () => this.home()), pauseBtn, mini)), u.toast, u.tip, u.menu, u.dock, u.pad, u.ghost, u.pause);
+    return el('div', { class: 'hud' }, el('div', { class: 'top' }, u.res, u.nav = el('div', { class: 'nav' }, btn('round', 'home', 'Go to base', () => this.home()), pauseBtn, mini)), u.toast, u.tip, u.menu, u.dock, u.pad, u.ghost, u.pause);
   }
   /** Opens one drawer, or closes it to give the battlefield the space back. */
   private setTab(t: 'train' | 'build' | null) {
@@ -341,7 +394,7 @@ export class Game {
     if (!t) { this.cards = []; this.ui.info.hidden = true; this.updateHud(); return; }
     this.cards = (t === 'train' ? unitsOf(f) : buildingsOf(f)).map(d => this.card(d.id, d.name, d.cinder, d.ichor, d));
     if (t === 'build') this.cards.push(this.card(UPGRADE.id, 'Upgrade', 0, 0, null));
-    this.ui.cards.replaceChildren(...this.cards.map(c => c.root));
+    this.ui.cards.replaceChildren(...this.cards.map(c => c.slot));
     this.updateHud();
   }
   private card(id: string, name: string, cin: number, ich: number, d: UnitDef | BuildingDef | null): Card {
@@ -353,7 +406,26 @@ export class Game {
       if (d && 'size' in d) this.startGhost(d);
       else { this.do({ t: 'train', unit: id }, 'tap'); this.updateHud(); }
     }, () => this.info(d), () => { this.ui.info.hidden = true; });
-    return { root, count, id, key: '' };
+    const foe = el('img', { class: 'foe', alt: '', hidden: true }); root.append(foe); let again: HTMLButtonElement | null = null;
+    if (d && 'role' in d && !('size' in d)) {
+      again = el('button', { class: 'again', type: 'button', 'aria-label': `Keep training ${name}`, 'aria-pressed': 'false' }, glyph('repeat'), el('span', {}, 'Repeat')); press(again, () => this.keep(d as UnitDef));
+    }
+    return { slot: el('div', { class: 'slot' }, again, root), root, count, foe, again, id, key: '' };
+  }
+  /** Repeat keeps every building that can make a unit busy with it. */
+  private keep(d: UnitDef) {
+    const on = !this.world.teams[ME].repeat.includes(d.id);
+    if (this.do({ t: 'repeat', unit: d.id, on }, 'tap')) this.toast(on ? `${d.name}: training until you stop it` : `${d.name}: repeat off`); this.updateHud();
+  }
+  /** Your best two answers to the enemy fighters seen so far, each with the enemy it beats most of. */
+  private answers(): Map<string, UnitDef> {
+    const seen = new Map<UnitDef, number>(); for (const d of this.foes.values()) seen.set(d, (seen.get(d) ?? 0) + d.pop / d.batch);
+    const list = unitsOf(this.world.teams[ME].faction).map(u => {
+      let k = 0, most = 0, foe: UnitDef | null = null;
+      for (const [d, n] of seen) { if (STRONG_VS[u.role].includes(d.role)) { k += n; if (n > most) { most = n; foe = d; } } if (STRONG_VS[d.role].includes(u.role)) k -= n * 0.6; }
+      return { id: u.id, foe, k };
+    });
+    return new Map(list.filter(v => v.foe).sort((a, b) => b.k - a.k).filter((v, i) => !i || (i < 2 && v.k > 0)).map(v => [v.id, v.foe!]));
   }
   private cost(root: HTMLElement, cin: number, ich: number) {
     root.querySelector('.cost')!.replaceChildren(el('i', { class: 'c' }, String(cin)), ich ? el('i', { class: 'q' }, String(ich)) : '');
@@ -375,16 +447,19 @@ export class Game {
     set(u.cin, String(Math.floor(ts.cinder))); set(u.ich, String(Math.floor(ts.ichor)));
     const pop = w.pop(ME), cap = w.popCap(ME); set(u.pop, `${pop}/${cap}`); u.pop.classList.toggle('full', pop >= cap - 1);
     set(u.time, clock(w.tick / TICK));
+    const good = this.open === 'train' ? this.answers() : null, alt = w.teams[0].faction === w.teams[1].faction; u.busy.hidden = !ts.repeat.length;
     for (const c of this.cards) {
       const up = c.id === UPGRADE.id, why = up || UNITS[c.id] ? w.trainBlock(ME, c.id) : w.buildBlock(ME, c.id);
       let n = 0;
       for (const b of w.buildings) if (b.team === ME) { if (BUILDINGS[c.id]) n += !b.done && b.def.id === c.id ? 1 : 0; else for (const q of b.queue) if (q.id === c.id) n++; }
-      const lvl = up ? UPGRADE.levels[Math.min(1, ts.upgrade)] : null, key = `${why ?? ''}|${n}|${ts.upgrade}`;
+      const lvl = up ? UPGRADE.levels[Math.min(1, ts.upgrade)] : null, foe = good?.get(c.id), on = ts.repeat.includes(c.id), key = `${why ?? ''}|${n}|${ts.upgrade}|${foe?.id ?? ''}|${on}`;
       if (key === c.key) continue;
       c.key = key;
       c.root.classList.toggle('off', !!why); c.root.classList.toggle('locked', !!why && !why.startsWith('Not enough'));
       c.count.hidden = !n; c.count.textContent = String(n);
       if (lvl) this.cost(c.root, lvl.cinder, lvl.ichor);
+      c.root.classList.toggle('answer', !!foe); c.foe.hidden = !foe; if (foe) { c.foe.src = icon(foe.id, true, alt); c.foe.alt = `Good against ${foe.name}`; }
+      if (c.again) { c.again.hidden = !on && !!why?.startsWith('Needs'); c.again.classList.toggle('on', on); c.again.setAttribute('aria-pressed', String(on)); }
     }
     this.squads.forEach((s, i) => { const n = s.filter(id => w.byId.has(id)).length; set(this.squadBtns[i].querySelector('span')!, n ? String(n) : '+'); this.squadBtns[i].classList.toggle('set', n > 0); });
     const placing = !!this.view.ghost;
@@ -394,17 +469,18 @@ export class Game {
     this.selection(); this.checkTip();
   }
   private selection() {
-    const s = this.ui.sel, us = this.picked(), b = this.pickedBuilding();
+    const s = this.ui.sel, us = this.picked(), b = this.pickedBuilding(), w = this.world;
     const kinds = new Map<UnitDef, number[]>();
     for (const v of us) { const a = kinds.get(v.def); if (a) a.push(v.id); else kinds.set(v.def, [v.id]); }
     const key = b ? `b${b.id}|${b.done}|${b.queue.map(q => q.id)}|${Math.round((b.hp / b.def.hp) * 20)}` : [...kinds].map(([d, a]) => d.id + a.length).join();
-    if (key === this.selKey) return;
-    this.selKey = key; s.hidden = !key; s.replaceChildren();
+    // With a drawer open, a selected army steps aside so the battlefield stays in view.
+    s.hidden = !key || (!b && !!this.open); if (key === this.selKey) return;
+    this.selKey = key; s.replaceChildren();
     if (!key) return;
     if (b) {
       s.append(el('b', {}, b.def.name), el('small', {}, b.done ? `${Math.round((b.hp / b.def.hp) * 100)}%` : 'Building'));
       for (const q of b.queue) s.append(q.id === UPGRADE.id ? glyph('up') : el('img', { src: icon(q.id), alt: UNITS[q.id].name }));
-      if (b.queue.length || !b.done) { const c = el('button', { type: 'button', class: 'txt' }, b.done ? 'Undo last' : 'Cancel'); press(c, () => this.do({ t: 'cancel', building: b.id })); s.append(c); }
+      if (b.queue.length || !b.done) { const c = el('button', { type: 'button', class: 'txt' }, b.done ? 'Undo last' : 'Cancel'); press(c, () => { const n = w.teams[ME].repeat.length; if (this.do({ t: 'cancel', building: b.id }) && w.teams[ME].repeat.length < n) this.toast('Repeat off'); }); s.append(c); }
       else if (b.done && b.def.pop) s.append(el('small', {}, 'Tap the ground to set a rally point'));
     } else for (const [d, ids] of kinds) {
       // Tapping a type narrows the selection to it.
@@ -423,8 +499,8 @@ export class Game {
       [`Open Train and tap ${unitsOf(f)[0].name} to train more workers. More workers means more cinder.`, () => w.buildings.some(b => b.team === ME && b.queue.length > 0) || w.units.filter(v => v.team === ME).length > 6],
       [`Open Build and place a ${nm('hall')}. It trains your first fighters.`, () => n('hall')],
       [`Build a ${nm('tap')} on the blue well beside your base to draw ichor.`, () => n('tap')],
-      ['Open Train and queue some fighters. Press and hold a card to see what it beats.', () => this.army().length >= 4],
-      ['Tap Army, then tap the ground to advance. Double-tap the ground to run without fighting.', () => this.army().some(v => v.order.t === 'move' && this.view.selected.has(v.id))],
+      ['Open Train and queue some fighters. Cards with a green edge beat what the enemy has shown. Repeat keeps a unit coming.', () => this.army().length >= 4],
+      ['Drag from Army to a spot on the ground or the minimap to send everyone. Tapping Army, then the ground, works too.', () => this.army().some(v => v.order.t === 'move' && this.view.selected.has(v.id))],
       ['Hold one finger still, then drag, to box-select. Save groups with 1, 2 and 3. Good luck.', () => false],
     ];
   }
@@ -449,7 +525,7 @@ export class Game {
   }
   private key(e: KeyboardEvent) {
     if (e.repeat || e.metaKey || e.ctrlKey) return;
-    const k = e.key.toLowerCase();
+    const k = e.key.toLowerCase(); if (this.ended) { if (k === 'escape' || k === 'enter' || k === ' ') this.skip(); return; }
     if ('123'.includes(k)) { if (e.shiftKey) this.setSquad(+k - 1); else this.squad(+k - 1); }
     else if (k === 'a') this.charge(); else if (k === 'r') this.retreat(); else if (k === 'h') this.home(); else if (k === 'e') this.select(this.army().map(u => u.id));
     else if (k === 'escape') { if (this.view.ghost) { this.view.ghost = null; this.updateHud(); } else if (this.view.selected.size) this.select([]); else this.setPaused(!this.paused); }

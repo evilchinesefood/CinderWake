@@ -53,7 +53,8 @@ ${CRACK.replace('WRAP', 'p=mod(p,8.);')}
 void main(){gl_FragColor=vec4(tf(6.),tf(16.),clamp(crack(u*8.)*3.,0.,1.),vn(u*64.,64.));}`, {}, true);
 
 export interface Terrain { mesh: THREE.Mesh; height: (x: number, z: number) => number; show(z0: number, z1: number, lite: boolean): void; repaint(): void; dispose(): void }
-export function makeTerrain(gl: THREE.WebGLRenderer, map: MapData, bio: Biome): Terrain {
+/** `prints` is the texture of marks left on the playable part of the map. */
+export function makeTerrain(gl: THREE.WebGLRenderer, map: MapData, bio: Biome, prints?: THREE.Texture): Terrain {
   const { w, h } = map, W = w + RIM * 2, H = h + RIM * 2, height = heights(map);
   const nx = Math.round(W / STEP) + 1, nz = Math.round(H / STEP) + 1, ys = new Float32Array(nx * nz);
   for (let j = 0, i = 0; j < nz; j++) for (let k = 0; k < nx; k++) ys[i++] = height(k * STEP - RIM, j * STEP - RIM);
@@ -98,10 +99,11 @@ gl_FragColor=vec4(sqrt(c),clamp(a,0.,1.));}`, { size: { value: new THREE.Vector2
   const uBase = { value: null as THREE.Texture | null }; let rt = bake(); uBase.value = rt.texture;
 
   const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
+  mat.customProgramCacheKey = () => `ground ${bio.kind} ${bio.storm ?? 0} ${!!prints}`;
   mat.onBeforeCompile = s => {
-    Object.assign(s.uniforms, shared, { uBase, uRock: { value: v3(bio.rock) } });
+    Object.assign(s.uniforms, shared, { uBase, uRock: { value: v3(bio.rock) }, uPrints: { value: prints ?? null }, uSpan: { value: new THREE.Vector2(w, h) } });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aLit;varying vec2 vLit;varying vec3 vW,vN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=position;vN=normal;vLit=aLit;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform sampler2D uBase;uniform vec3 uRock;uniform vec2 uStyle;varying vec2 vLit;varying vec3 vW,vN;\n#define KIND ${bio.kind}\n${PARS}\nfloat gM,gR;vec3 gE;
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform sampler2D uBase;uniform vec3 uRock;uniform vec2 uStyle;varying vec2 vLit;varying vec3 vW,vN;\n#define KIND ${bio.kind}\n#define STORM ${bio.storm ?? 0}\n${prints ? '#define PRINTS\nuniform sampler2D uPrints;uniform vec2 uSpan;' : ''}\n${PARS}\nfloat gM,gR;vec3 gE;
 float hs(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5);}
 // Ground a base has claimed: riveted plating, or slabs of carved stone.
 void claim(vec2 ch,float style,vec4 n1,vec4 n2,inout vec3 c){
@@ -138,14 +140,30 @@ c=mix(c,c*1.4+uRock*.16,smoothstep(.5,1.,vW.y)*(1.-cliff));
 float ck=b.a*.25+(n2.g-.5)*.012;
 gE=vec3(1.,.102,.013)*(1.-smoothstep(.0,.034,ck))*(1.-cliff)*(1.6+.9*sin(uTime*.7+n1.r*22.))*(.55+n2.r);
 gE+=vec3(1.,.1,.01)*.05*(1.-smoothstep(.0,.13,ck))*(1.-cliff);
+#if STORM==1
+// Fire rises through the cracks in slow waves.
+{float wave=pow(.5+.5*sin(uTime*.55-dot(vW.xz,vec2(.16,.1))+n1.r*3.),5.);gE=gE*(1.25+1.6*wave)+vec3(1.,.13,.016)*(1.-smoothstep(.0,.06,ck))*(1.-cliff)*(.25+.9*wave);}
+#endif
 #elif KIND==1
 float dry=(1.-smoothstep(.0,.05,b.a*.25+(n2.g-.5)*.014))*(1.-cliff);c*=1.-dry*.72;
+#if STORM==2
+// Sheets of sand race over the ground with the wind.
+{vec2 g=vec2(dot(vW.xz,vec2(.974,.225)),dot(vW.xz,vec2(-.225,.974)));float sh=texture2D(uNoise,vec2(g.x*.035-uTime*.2,g.y*.24)).r*.6+texture2D(uNoise,vec2(g.x*.09-uTime*.47,g.y*.7)).g*.4;c=mix(c,vec3(.33,.25,.155),smoothstep(.46,.68,sh)*.42*(1.-cliff*.6));}
+#endif
 #else
 // Black water: dark, glassy, with slow light sliding over it and a rusty tide line.
 float pool=smoothstep(.555,.59,b.a+(n2.g-.5)*.03)*(1.-cliff)*step(vW.y,.4),tide=smoothstep(.5,.555,b.a+(n1.g-.5)*.05)*(1.-pool)*(1.-cliff);
 c=mix(c,vec3(.085,.038,.016),tide*.55);c=mix(c,vec3(.005,.011,.012),pool*.92);
 float wv=texture2D(uNoise,vW.xz*.16+vec2(uTime*.012,uTime*.007)).r,wx=texture2D(uNoise,vW.zx*.43-vec2(uTime*.016,0.)).g;
 gE=pool*(vec3(.018,.034,.036)+vec3(.05,.085,.09)*smoothstep(.45,.85,wv*.6+wx*.45));if(pool>.5)gR=.3;
+#if STORM==3
+// Rain: everything is darker and slick, water gathers in the low spots, and drops ring where they land.
+{float wet=smoothstep(.4,.62,n1.r*.6+b.a*.5)*(1.-cliff)*(1.-pool);c*=mix(.8,.5,wet);if(pool<.5)gR=mix(.6,.38,wet);gE+=wet*vec3(.012,.02,.03)*smoothstep(.45,.8,wx);
+#ifndef LITE
+for(int i=0;i<2;i++){vec2 g=vW.xz*(1.7+float(i)*.9)+float(i)*3.7,id=floor(g);float s=hs(id+float(i)*17.),t=fract(uTime*(1.1+s*.5)+s*7.),r=length(fract(g)-.5-.2*(vec2(s,fract(s*7.))-.5));gE+=(pool+wet*.25)*vec3(.075,.12,.165)*smoothstep(.055,.0,abs(r-t*.4))*(1.-t)*(1.-t);}
+#endif
+}
+#endif
 #endif
 vec3 st=texture2D(uState,uvb).rgb;claim(vec2(1.,0.),uStyle.x,n1,n2,c);claim(vec2(0.,1.),uStyle.y,n1,n2,c);
 st.gb*=step(uStyle,vec2(1.5));float edge=(n1.r-.5)*.9+(n2.r-.5)*.35;
@@ -156,6 +174,12 @@ float a1=texture2D(uNoise,mat2(.8,.6,-.6,.8)*vW.xz*.083).r,a2=texture2D(uNoise,m
 vec3 mire=mix(vec3(.012,.021,.0105),vec3(.05,.075,.028),smoothstep(.3,.7,a1*.4+a2*.35+n2.g*.25));mire*=mix(.55,1.,smoothstep(0.,.5,v.b));mire=mix(mire,vec3(.11,.14,.05),vein*.55);
 vec3 lum=vec3(.1,.2,.03);if((m1>m0?uStyle.y:uStyle.x)>.5){mire=mire.brg*vec3(.7,1.15,1.);lum=vec3(.02,.17,.15);}
 c=mix(c,mire,gM);gE=mix(gE,lum*vein*beat*.55,gM);float lip=gM*(1.-gM)*4.;c*=1.-lip*.45;}
+#ifdef PRINTS
+vec2 mu=vW.xz/uSpan;
+if(mu.x>0.&&mu.y>0.&&mu.x<1.&&mu.y<1.&&(gR<0.||gR>.35)){vec3 mk=texture2D(uPrints,mu).rgb;
+c+=(uRock*.7+c*1.1)*mk.b*(.6+.6*n2.g);c*=1.-min(mk.r,.86)*.8*(.75+.4*n2.r);
+float ch=min(1.,mk.g*(.85+.4*n2.g));c=mix(c,vec3(.0085,.0075,.008),ch*.92);gE*=1.-ch*.9;}
+#endif
 diffuseColor.rgb=c;`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=gR>0.?gR:mix(mix(1.,.62,n2.g),.42+n2.r*.3,gM);')
       .replace('#include <normal_fragment_maps>', `

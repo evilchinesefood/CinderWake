@@ -42,6 +42,8 @@ export interface Seen { id: number; def: BuildingDef; x: number; y: number; done
 export interface TeamState {
   faction: FactionId; cinder: number; ichor: number; upgrade: number; alive: boolean;
   visible: Uint8Array; explored: Uint8Array; seen: Map<number, Seen>;
+  /** Units that keep training by themselves. The first one is next in line. */
+  repeat: string[];
   stats: { gathered: number; trained: number; lost: number; killed: number; built: number };
 }
 export type Command =
@@ -51,6 +53,7 @@ export type Command =
   | { t: 'gather'; ids: number[]; node: number }
   | { t: 'assist'; ids: number[]; building: number }
   | { t: 'train'; unit: string; building?: number }
+  | { t: 'repeat'; unit: string; on: boolean }
   | { t: 'cancel'; building: number }
   | { t: 'build'; def: string; cx: number; cy: number }
   | { t: 'rally'; building: number; x: number; y: number };
@@ -91,7 +94,7 @@ export class World {
     this.mire = [new Uint8Array(w * h), new Uint8Array(w * h)];
     const team = (f: FactionId): TeamState => ({
       faction: f, cinder: ECON.startCinder, ichor: 0, upgrade: 0, alive: true,
-      visible: new Uint8Array(w * h), explored: new Uint8Array(w * h), seen: new Map(),
+      visible: new Uint8Array(w * h), explored: new Uint8Array(w * h), seen: new Map(), repeat: [],
       stats: { gathered: 0, trained: 0, lost: 0, killed: 0, built: 0 },
     });
     this.teams = [team(factions[0]), team(factions[1])];
@@ -252,6 +255,14 @@ export class World {
         b.queue.push({ id: c.unit, left: s(cost.time), total: s(cost.time) });
         return null;
       }
+      case 'repeat': {
+        const d = UNITS[c.unit], ts = this.teams[team];
+        if (!c.on) { ts.repeat = ts.repeat.filter(id => id !== c.unit); return null; }
+        if (!d || d.faction !== ts.faction) return 'Unavailable';
+        if (!this.has(team, PRODUCER[d.role])) return `Needs ${buildingFor(ts.faction, PRODUCER[d.role]).name}`;
+        if (!ts.repeat.includes(c.unit)) ts.repeat.push(c.unit);
+        return null;
+      }
       case 'cancel': {
         const b = this.byId.get(c.building);
         if (!b || b.kind !== 'building' || b.team !== team) return 'Nothing to cancel';
@@ -265,6 +276,8 @@ export class World {
         if (!q) return 'Nothing to cancel';
         const cost = q.id === UPGRADE.id ? UPGRADE.levels[ts.upgrade] : UNITS[q.id];
         ts.cinder += cost.cinder; ts.ichor += cost.ichor;
+        // Taking back the only order means stop, or repeat would place it again at once.
+        if (!b.queue.length) ts.repeat = ts.repeat.filter(id => id !== q.id);
         return null;
       }
       case 'build': {
@@ -706,6 +719,28 @@ export class World {
     }
   }
 
+  /** Hands idle buildings the next unit on repeat. Taking turns keeps cheap units from starving costly ones. */
+  private keepTraining(team: Team) {
+    const ts = this.teams[team];
+    for (const id of [...ts.repeat]) {
+      const d = UNITS[id], b = this.producer(team, PRODUCER[d.role]);
+      if (!b || b.queue.length || this.pop(team) + d.pop > this.popCap(team)) continue;
+      if (d.role === 'worker' && !this.wantsWorkers(team)) continue;
+      // Waiting for ichor holds nobody else up. Waiting for cinder does, so the one next in line can be paid for.
+      if (ts.ichor < d.ichor) continue;
+      if (ts.cinder < d.cinder) return;
+      this.issue(team, { t: 'train', unit: id });
+      ts.repeat = [...ts.repeat.filter(v => v !== id), id];
+    }
+  }
+  /** Two workers can share a cinder patch. Any more would only fill the army cap. */
+  private wantsWorkers(team: Team): boolean {
+    const mine = this.buildings.filter(b => b.team === team), cores = mine.filter(b => b.done && b.def.role === 'core');
+    const patches = this.nodes.filter(n => cores.some(c => dist(c.x, c.y, n.x, n.y) <= 11)).length;
+    const have = this.units.filter(u => u.team === team && u.def.role === 'worker').length + mine.reduce((n, b) => n + b.queue.filter(q => UNITS[q.id]?.role === 'worker').length, 0);
+    return have < patches * 2;
+  }
+
   private updateMire() {
     const { w, h } = this.map;
     let changed = false;
@@ -797,6 +832,7 @@ export class World {
     for (let i = 0; i < n; i++) { const u = us[rev ? n - 1 - i : i]; if (!u.dead) this.stepUnit(u); }
     this.separate();
     for (const b of [...this.buildings]) if (!b.dead) this.stepBuilding(b);
+    for (const t of [0, 1] as Team[]) if (this.teams[t].repeat.length) this.keepTraining(t);
     this.stepShells();
     if (this.units.some(u => u.dead)) this.units = this.units.filter(u => !u.dead);
     if (this.tick % 4 === 0) this.updateVision();
