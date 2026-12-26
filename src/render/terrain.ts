@@ -54,7 +54,7 @@ float tf(float w){float a=.53,s=0.;for(int i=0;i<4;i++){s+=a*vn(u*w,w);w*=2.;a*=
 ${CRACK.replace('WRAP', 'p=mod(p,8.);')}
 void main(){gl_FragColor=vec4(tf(6.),tf(16.),clamp(crack(u*8.)*3.,0.,1.),vn(u*64.,64.));}`, {}, true);
 
-export interface Terrain { mesh: THREE.Mesh; height: (x: number, z: number) => number; show(z0: number, z1: number, lite: boolean): void; repaint(): void; dispose(): void }
+export interface Terrain { mesh: THREE.Mesh; /** The painted ground, for whatever wants to know where it burns. */ readonly base: THREE.Texture; height: (x: number, z: number) => number; show(z0: number, z1: number, lite: boolean): void; repaint(): void; dispose(): void }
 /** `prints` is the texture of marks left on the playable part of the map. */
 export function makeTerrain(gl: THREE.WebGLRenderer, map: MapData, bio: Biome, prints?: THREE.Texture): Terrain {
   const { w, h } = map, W = w + RIM * 2, H = h + RIM * 2, ground = heights(map);
@@ -111,9 +111,9 @@ gl_FragColor=vec4(sqrt(c),clamp(a,0.,1.));}`, { size: { value: new THREE.Vector2
   const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
   mat.customProgramCacheKey = () => `ground ${bio.kind} ${bio.storm ?? 0} ${!!bio.glow} ${!!prints} ${chasm}`;
   mat.onBeforeCompile = s => {
-    Object.assign(s.uniforms, shared, { uBase, uRock: { value: v3(bio.rock) }, uGlow: { value: v3(bio.glow ?? [1, 0.102, 0.013]) }, uBlown: { value: v3(bio.blown?.[1] ?? [0, 0, 0]) }, uDeep: { value: v3(bio.deep ?? [0, 0, 0]) }, uPrints: { value: prints ?? null }, uSpan: { value: new THREE.Vector2(w, h) } });
+    Object.assign(s.uniforms, shared, { uBase, uRock: { value: v3(bio.rock) }, uVein: { value: v3(bio.glow ?? [1, 0.102, 0.013]) }, uBlown: { value: v3(bio.blown?.[1] ?? [0, 0, 0]) }, uDeep: { value: v3(bio.deep ?? [0, 0, 0]) }, uPrints: { value: prints ?? null }, uSpan: { value: new THREE.Vector2(w, h) } });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aLit;varying vec2 vLit;varying vec3 vW,vN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=position;vN=normal;vLit=aLit;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform sampler2D uBase;uniform vec3 uRock,uGlow,uBlown,uDeep;uniform vec2 uStyle;varying vec2 vLit;varying vec3 vW,vN;\n#define KIND ${bio.kind}\n#define STORM ${bio.storm ?? 0}\n${bio.glow ? '#define ALIVE\n' : ''}${chasm ? '#define CHASM\n' : ''}${prints ? '#define PRINTS\nuniform sampler2D uPrints;uniform vec2 uSpan;' : ''}\n${PARS}\nfloat gM,gR;vec3 gE;
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform sampler2D uBase;uniform vec3 uRock,uVein,uBlown,uDeep;uniform vec2 uStyle;varying vec2 vLit;varying vec3 vW,vN;\n#define KIND ${bio.kind}\n#define STORM ${bio.storm ?? 0}\n${bio.glow ? '#define ALIVE\n' : ''}${chasm ? '#define CHASM\n' : ''}${prints ? '#define PRINTS\nuniform sampler2D uPrints;uniform vec2 uSpan;' : ''}\n${PARS}\nfloat gM,gR;vec3 gE;
 float hs(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5);}
 // Ground a base has claimed: riveted plating, or slabs of carved stone.
 void claim(vec2 ch,float style,vec4 n1,vec4 n2,inout vec3 c){
@@ -152,15 +152,15 @@ c=mix(c,c*1.4+uRock*.16,smoothstep(.5,1.,vW.y)*(1.-cliff));
 #endif
 #if KIND==0
 float ck=b.a*.25+(n2.g-.5)*.012;
-gE+=uGlow*(1.-smoothstep(.0,.034,ck))*(1.-cliff)*(1.6+.9*sin(uTime*.7+n1.r*22.))*(.55+n2.r);
-gE+=uGlow*.05*(1.-smoothstep(.0,.13,ck))*(1.-cliff);
+gE+=uVein*(1.-smoothstep(.0,.034,ck))*(1.-cliff)*(1.6+.9*sin(uTime*.7+n1.r*22.))*(.55+n2.r);
+gE+=uVein*.05*(1.-smoothstep(.0,.13,ck))*(1.-cliff);
 #ifdef ALIVE
 // A living mat spreads between the cracks, pale and faintly lit.
-{float mat=smoothstep(.5,.64,n1.r*.55+texture2D(uNoise,vW.zx*.075).g*.5)*(1.-cliff),web=1.-smoothstep(.0,.16,texture2D(uNoise,vW.xz*.42+(n1.rg-.5)*.1).b);c=mix(c,vec3(.105,.125,.108)*(.55+.8*n2.r),mat*.72);c+=mat*web*vec3(.06,.085,.07);gE+=uGlow*mat*(web*.07+.5*smoothstep(.8,.9,texture2D(uNoise,vW.xz*.23).a)*smoothstep(.5,.62,n2.g));}
+{float mat=smoothstep(.5,.64,n1.r*.55+texture2D(uNoise,vW.zx*.075).g*.5)*(1.-cliff),web=1.-smoothstep(.0,.16,texture2D(uNoise,vW.xz*.42+(n1.rg-.5)*.1).b);c=mix(c,vec3(.105,.125,.108)*(.55+.8*n2.r),mat*.72);c+=mat*web*vec3(.06,.085,.07);gE+=uVein*mat*(web*.07+.5*smoothstep(.8,.9,texture2D(uNoise,vW.xz*.23).a)*smoothstep(.5,.62,n2.g));}
 #endif
 #if STORM==1||STORM==4
 // Light rises through the cracks in slow waves.
-{float wave=pow(.5+.5*sin(uTime*.55-dot(vW.xz,vec2(.16,.1))+n1.r*3.),5.);gE=gE*(1.25+1.6*wave)+uGlow*1.1*(1.-smoothstep(.0,.06,ck))*(1.-cliff)*(.25+.9*wave);}
+{float wave=pow(.5+.5*sin(uTime*.55-dot(vW.xz,vec2(.16,.1))+n1.r*3.),5.);gE=gE*(1.25+1.6*wave)+uVein*1.1*(1.-smoothstep(.0,.06,ck))*(1.-cliff)*(.25+.9*wave);}
 #endif
 #elif KIND==1
 float dry=(1.-smoothstep(.0,.05,b.a*.25+(n2.g-.5)*.014))*(1.-cliff);c*=1.-dry*.72;
@@ -222,7 +222,7 @@ diffuseColor.rgb=c;`)
 #ifndef LITE
 {vec2 e=vec2(.0045,0.);vec4 a=texture2D(uNoise,vW.xz*1.13+.4+e),d=texture2D(uNoise,vW.xz*1.13+.4+e.yx);vec2 r=vec2(dot(a.rg-n2.rg,vec2(1.)),dot(d.rg-n2.rg,vec2(1.)));normal=normalize(normal-(viewMatrix*vec4(r.x,0.,r.y,0.)).xyz*mix(2.6,3.6,gM)*(gR>0.&&gR<.35?.25:1.));}
 #endif`)
-      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=gE+diffuseColor.rgb*flashes(vW,vN);')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=gE+diffuseColor.rgb*(flashes(vW,vN)+spill(vW,vN));')
       .replace('#include <opaque_fragment>', 'float sky=1.;\n#ifndef LITE\n// Slow cloud shadows wander over the ground.\nsky=mix(.62,1.12,smoothstep(.4,.6,texture2D(uNoise,vW.xz*.017+vec2(uTime*.0032,uTime*.0013)).r));\n#endif\noutgoingLight=(outgoingLight-totalEmissiveRadiance)*mix(.34,1.,vLit.x)*vLit.y*sky+totalEmissiveRadiance;outgoingLight=veil(outgoingLight,vW);\n#include <opaque_fragment>');
   };
   const mesh = new THREE.Mesh(geo, mat); mesh.receiveShadow = true; mesh.frustumCulled = false;
@@ -232,5 +232,5 @@ diffuseColor.rgb=c;`)
     geo.setDrawRange(a * (nx - 1) * 6, (b - a) * (nx - 1) * 6);
     if (lite !== !!mat.defines?.LITE) { mat.defines = { STANDARD: '' }; if (lite) mat.defines.LITE = 1; mat.needsUpdate = true; }
   };
-  return { mesh, height, show, repaint() { rt.dispose(); rt = bake(); uBase.value = rt.texture; }, dispose() { rt.dispose(); geo.dispose(); mat.dispose(); } };
+  return { mesh, height, show, get base() { return rt.texture; }, repaint() { rt.dispose(); rt = bake(); uBase.value = rt.texture; }, dispose() { rt.dispose(); geo.dispose(); mat.dispose(); } };
 }

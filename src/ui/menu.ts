@@ -167,7 +167,7 @@ export function showMenu(host: HTMLElement, start: (s: MatchSetup) => void, resu
   host.append(root); go(page === 'setup' ? setup : page === 'help' ? helpPage : home);
 }
 /** Throws when the browser has no 3D graphics, so call it where that can be explained. */
-export function prepareGraphics() { const s = stage(); s.mode = choice.gfx; s.shake = choice.shake; }
+export function prepareGraphics() { const s = stage(); s.mode = choice.gfx; s.shake = choice.shake; s.nights = choice.night; }
 export function resolve(): MatchSetup {
   const theirs = choice.theirs === 'any' ? FACTION_IDS[Math.floor(Math.random() * 3)] : choice.theirs;
   return { mine: choice.mine, theirs, level: choice.level, map: MAPS.find(m => m.id === choice.map)!, storm: choice.storm, seed: Math.floor(Math.random() * 1e9) };

@@ -36,13 +36,13 @@ async function phone(name, device, faction, part) {
     check('iPhone gets home screen steps', /Add to Home Screen/.test(await page.locator('.fullhelp').innerText())); await shot('fullhelp'); await g(() => { delete document.fullscreenEnabled; });
     // Every switch in Settings has to change, say so, and still be there after a reload.
     await page.getByRole('button', { name: 'Settings' }).tap(); const flips = [];
-    for (const n of ['Sound', 'Screen shake', 'Tips']) { const s = page.getByRole('switch', { name: n }), a = await s.getAttribute('aria-checked'); await s.tap(); flips.push(a === 'true' && (await s.getAttribute('aria-checked')) === 'false'); }
+    for (const n of ['Sound', 'Screen shake', 'Nightfall', 'Tips']) { const s = page.getByRole('switch', { name: n }), a = await s.getAttribute('aria-checked'); await s.tap(); flips.push(a === 'true' && (await s.getAttribute('aria-checked')) === 'false'); }
     // Music needs the sound on, so asking for it brings both back, and it says so.
     const on = async n => (await page.getByRole('switch', { name: n }).getAttribute('aria-checked')) === 'true', hush = !(await on('Music')); await page.getByRole('switch', { name: 'Music' }).tap(); const both = await on('Music') && await on('Sound');
     await page.getByRole('switch', { name: 'Music' }).tap(); check('Music follows Sound and has its own switch', hush && both && !(await on('Music')) && await on('Sound')); await page.getByRole('switch', { name: 'Sound' }).tap();
-    await page.getByRole('radio', { name: 'Auto' }).tap(); await shot('settings'); const kept = await g(() => { const c = JSON.parse(localStorage.getItem('cinderwake.choice')); return !c.sound && !c.music && !c.shake && c.gfx === 'auto' && localStorage.getItem('cinderwake.tipsDone') === 'true'; });
+    await page.getByRole('radio', { name: 'Auto' }).tap(); await shot('settings'); const kept = await g(() => { const c = JSON.parse(localStorage.getItem('cinderwake.choice')); return !c.sound && !c.music && !c.shake && !c.night && c.gfx === 'auto' && localStorage.getItem('cinderwake.tipsDone') === 'true'; });
     check('settings change and are kept', flips.every(Boolean) && kept, `${flips} ${kept}`);
-    for (const n of ['Music', 'Screen shake', 'Tips']) await page.getByRole('switch', { name: n }).tap(); await page.getByRole('radio', { name: 'Light' }).tap(); await page.getByRole('button', { name: 'Back' }).tap();
+    for (const n of ['Music', 'Screen shake', 'Nightfall', 'Tips']) await page.getByRole('switch', { name: n }).tap(); await page.getByRole('radio', { name: 'Light' }).tap(); await page.getByRole('button', { name: 'Back' }).tap();
     await page.getByRole('button', { name: 'How to play' }).tap(); await shot('help');
     const art = await g(() => ({ pics: document.querySelectorAll('.guide .pic').length, blank: [...document.querySelectorAll('.guide .pic')].filter(p => !p.children.length || p.innerHTML.includes('undefined') || p.innerHTML.includes('NaN')).length, beats: document.querySelectorAll('.beats li').length })); check('the guide has a picture for every step', art.pics >= 16 && !art.blank && art.beats === 5, JSON.stringify(art)); await page.getByRole('button', { name: 'Back' }).tap();
     check(`${name}: no errors`, !errors.length, errors.join(' | ')); await browser.close(); return;
@@ -85,7 +85,12 @@ async function phone(name, device, faction, part) {
   check('pinch zooms', (await g(() => game.r.cam.zoom)) > cam0.z * 1.2);
   await page.getByRole('button', { name: 'Go to base' }).tap(); await page.waitForTimeout(700);
   check('base button returns home', await g(() => Math.abs(game.r.cam.x - game.world.buildings[0].x) < 0.3));
-  await g(() => { game.r.cam.zoom = 30; const c = game.world.buildings[0]; game.look(c.x, c.y); });
+  // Up close the view lowers toward the horizon, and everything still works by touch.
+  const low = await g(() => { const c = game.r.cam, b = game.world.buildings[0]; c.zoom = 30; const far = c.tilt; c.zoom = 999; game.look(b.x, b.y); const [x, y] = c.toScreen(b.x, b.y), mid = (c.top + c.vh - c.bottom) / 2; return { drop: ((far - c.tilt) * 180) / Math.PI, off: Math.hypot(x - c.vw / 2, y - mid), at: [x, y] }; });
+  check('zooming all the way in lowers the view', low.drop > 15, low.drop.toFixed(1)); check('the base stays in the middle up close', low.off < 2, low.off.toFixed(2));
+  await page.touchscreen.tap(...low.at); await page.waitForTimeout(200); check('a tap up close lands on what is under it', await g(() => game.view.selected.has(game.world.buildings[0].id))); await shot('close');
+  await Promise.all([touch('touchStart', [W / 2, H / 2]), ...[1, 2, 3, 4, 5].map(i => touch('touchMove', [W / 2, H / 2 + i * 14]))]); await page.waitForTimeout(150); await touch('touchEnd'); const slid = await page.evaluate(([x, y]) => { const b = game.world.buildings[0], [sx, sy] = game.r.cam.toScreen(b.x, b.y); return [Math.round(sx - x), Math.round(sy - y)]; }, low.at); check('panning up close follows the finger', slid[1] > 40 && slid[1] < 110 && Math.abs(slid[0]) < 12, slid.join());
+  await g(() => { game.select([]); game.r.cam.zoom = 30; const c = game.world.buildings[0]; game.look(c.x, c.y); });
   }
 
   // A spot of open ground on screen with no button near it, because browsers pull a tap onto the closest one. Then two quick taps sent without waiting in between, so a busy machine cannot stretch the gap past a real double-tap.
@@ -140,6 +145,9 @@ async function phone(name, device, faction, part) {
   await page.getByRole('button', { name: 'Build', exact: true }).tap(); await page.locator('.card').nth(3).tap(); await page.waitForTimeout(100); await page.getByRole('button', { name: 'Build here' }).tap();
   await g(() => { for (let i = 0; i < 20 * 35; i++) game.tick(); });
   check('all three production buildings finish', await g(() => ['core', 'hall', 'forge'].every(r => game.world.has(0, r))));
+  await page.waitForFunction(() => game.r.decor[0].pieces.length > 0, null, { timeout: 8000 }).catch(() => {}); const around = await g(() => game.r.decor[0].pieces.map(p => p.name)); check('lamps and pipes gather around a growing base', around.includes('post') && around.includes('duct'), [...new Set(around)].join());
+  // The clock is only borrowed for one reading, so the match itself never notices.
+  const light = await g(() => { const r = game.r, w = game.world, now = w.tick, at = m => { w.tick = m * 1200; r.dusk(); return r.s.sun.intensity; }, seen = [0, 3, 8].map(at); w.tick = now; r.dusk(); return seen; }); check('it gets darker as the match goes on', light[0] > light[1] && light[1] > light[2] && light[2] < light[0] * 0.6, light.map(v => v.toFixed(1)).join(' > '));
   await page.locator('.tab', { hasText: 'Train' }).tap();
   for (const i of [1, 2, 3, 4, 5]) await page.locator('.card').nth(i).tap();
   await g(() => { for (let i = 0; i < 20 * 45; i++) game.tick(); });
@@ -171,7 +179,7 @@ async function phone(name, device, faction, part) {
   await twice([tx + 5, ty]); await page.waitForTimeout(60);
   check('double-tapping ground runs', await g(() => [...game.view.selected].some(i => { const o = game.world.byId.get(i).order; return o.t === 'move' && o.run; })));
   await page.waitForTimeout(400);
-  const [ux, uy] = await g(() => { const u = game.world.byId.get([...game.view.selected][0]); game.look(u.x, u.y); return game.r.cam.toScreen(u.x, u.y); });
+  const [ux, uy] = await g(() => { /* On a slow machine a running unit would leave the spot before the tap gets there. */ for (const i of game.view.selected) { const v = game.world.byId.get(i); v.order = { t: 'hold' }; v.px = v.x; v.py = v.y; } const u = game.world.byId.get([...game.view.selected][0]); game.look(u.x, u.y); return game.r.cam.toScreen(u.x, u.y); });
   await page.touchscreen.tap(ux, uy); await page.waitForTimeout(80);
   check('tapping through a selected army keeps it selected', (await g(() => game.view.selected.size)) === army);
   const n2 = await count(); await page.waitForTimeout(450); check('that tap still orders the ground beneath', (await count()) === n2 + 1);
@@ -239,7 +247,9 @@ async function kept(name, device, map, title, level) {
   const page1 = await page.locator('.record').innerText(), got = await page.locator('.medals .got').count(); check(`${name}: the record remembers it`, plain && got === won && /1\s*match\b/.test(page1) && /1 of 1/.test(page1), `(${got} medals)`);
   check(`${name}: no errors`, !errors.length, errors.join(' | ')); await browser.close();
 }
-await Promise.all([
+const only = process.env.ONLY;
+if (only) await phone(only, D['iPhone 15 landscape'], only === 'menu' ? null : /Compact/, { menu: 'menu', controls: 1, combat: 2 }[only]);
+else await Promise.all([
   again(),
   kept('large map', D['iPhone 15 landscape'], 'yards', /^Breaker Yards/, 'Normal'), kept('bridge map', small, 'span', /^The Long Span/, 'Hard'),
   phone('menu', D['iPhone 15 landscape'], null, 'menu'),

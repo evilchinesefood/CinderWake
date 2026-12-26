@@ -113,3 +113,5 @@ export const WILD: Record<string, { name: string } & Partial<Biome>> = {
   },
 };
 export const biomeOf = (id: string, storm = false): Biome => { const b = BIOMES[id] ?? BIOMES.throat, w = WILD[id]; return storm && w ? { ...b, ...w } : b; };
+/** How dark it is this many seconds into a match: dusk at first, full night after seven minutes. */
+export const nightfall = (seconds: number) => { const k = Math.max(0, Math.min(1, (seconds - 20) / 400)); return k * k * (3 - 2 * k); };

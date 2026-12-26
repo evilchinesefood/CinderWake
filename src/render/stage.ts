@@ -15,11 +15,13 @@ interface Tier { dpr: number; samples: number; shadow: number; bloom: boolean }
 const TIERS: Tier[] = [{ dpr: 1, samples: 0, shadow: 0, bloom: false }, { dpr: 1.5, samples: 2, shadow: 1024, bloom: true }, { dpr: 2, samples: 4, shadow: 2048, bloom: true }];
 type Kit = Record<string, (seed?: number) => THREE.Group>;
 
+const tint = new THREE.Color();
+
 export class Stage {
   canvas = document.createElement('canvas'); gl: THREE.WebGLRenderer; post: Post; scene = new THREE.Scene(); cam = new THREE.PerspectiveCamera();
   surface: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial; sun = new THREE.DirectionalLight('#c4d4f5', 3.6); tier = 2;
   private kit = kit(() => undefined, 0.42) as Kit; private models = new Map<string, Model>(); private icons = new Map<string, string>(); private noise: THREE.WebGLRenderTarget; /** Starts below zero so the first moments of loading do not count. */ private slow = -1; private last = 0; private frames = 0; private spent = 0;
-  mode: Gfx = 'auto'; /** Whether big blasts may shake the view. */ shake = true; onRestore: (() => void) | null = null;
+  mode: Gfx = 'auto'; /** Whether big blasts may shake the view. */ shake = true; /** Whether a match runs from dusk into the night. */ nights = true; onRestore: (() => void) | null = null;
 
   constructor() {
     this.canvas.className = 'field';
@@ -36,17 +38,24 @@ export class Stage {
   }
   private amb: [THREE.HemisphereLight, THREE.DirectionalLight];
   private light(s: THREE.Scene): [THREE.HemisphereLight, THREE.DirectionalLight] { const sky = new THREE.HemisphereLight('#a0b0d0', '#3a2f2a', 1.7), warm = new THREE.DirectionalLight('#ff9a5a', 0.6); warm.position.set(11, 5, 8); s.add(sky, warm); return [sky, warm]; }
-  /** Lights the scene for one map. */
+  /** Lights the scene for one map, at dusk. */
   mood(b: Biome) {
     this.bio = b; if (b.veil) { const c = new THREE.Color(b.veil[0]); this.post.veil.set(c.r, c.g, c.b, b.veil[1]); } else this.post.veil.set(0, 0, 0, 0);
-    const [sky, warm] = this.amb; this.sun.color.set(b.sun); this.sun.intensity = b.sunK; sky.color.set(b.sky); sky.groundColor.set(b.under); sky.intensity = b.skyK; warm.color.set(b.warm); warm.intensity = b.warmK;
-    shared.uFog.value.set(b.fog); this.gl.setClearColor(b.fog, 1); this.post.grade.set(...b.grade); this.post.heat = b.heat;
+    const [sky, warm] = this.amb; sky.groundColor.set(b.under); warm.color.set(b.warm); shared.uFog.value.set(b.fog); this.gl.setClearColor(b.fog, 1); this.post.heat = b.heat; this.hour(0);
+  }
+  private dark = 0;
+  /** How far the night has come, 0 at dusk to 1. The last of the sun is warm; what follows is blue and faint, so lamps, crystals and gunfire carry the picture. */
+  hour(night: number, warm = (1 - night) ** 2) {
+    const b = this.bio; if (!b) return; const [sky] = this.amb, n = (this.dark = night), up = warm; shared.uNight.value = n;
+    this.sun.color.set(b.sun).lerp(tint.set('#ff9c5e'), 0.24 * up).lerp(tint.set('#7d9bff'), 0.6 * n); sky.color.set(b.sky).lerp(tint.set('#5f78c8'), 0.45 * n);
+    this.post.grade.set(b.grade[0] * (1 - 0.05 * n), b.grade[1] * (1 - 0.01 * n), b.grade[2] * (1 + 0.05 * n)); this.flare(0);
   }
   private bio: Biome | null = null;
   /** Lifts the light for a moment: lightning, or fire bursting out of the ground. 0 is normal. */
   flare(k: number) {
-    const b = this.bio, [sky, warm] = this.amb; if (!b) return; const hot = b.storm === 1;
-    this.sun.intensity = b.sunK * (1 + k * (hot ? 0.12 : 1.1)); sky.intensity = b.skyK * (1 + k * (hot ? 0.2 : 1.5)); warm.intensity = b.warmK * (1 + k * (hot ? 1.6 : 0));
+    const b = this.bio, [sky, warm] = this.amb, n = this.dark; if (!b) return; const hot = b.storm === 1;
+    // Lightning is as bright at night as it is at dusk.
+    this.sun.intensity = b.sunK * (1 - 0.56 * n + k * (hot ? 0.12 : 1.1)); sky.intensity = b.skyK * (1 - 0.44 * n + k * (hot ? 0.2 : 1.5)); warm.intensity = b.warmK * (1 - 0.5 * n + k * (hot ? 1.6 : 0));
   }
   get level() { return TIERS[this.mode === 'high' ? 2 : this.mode === 'light' ? 0 : this.tier]; }
   resize(w: number, h: number) {
@@ -86,9 +95,9 @@ export class Stage {
     let r = 0; const v = new THREE.Vector3(), p = m.geo.attributes.position; for (let i = 0; i < p.count; i += 3) { v.fromBufferAttribute(p, i).applyMatrix4(turn).applyMatrix4(eye.matrixWorldInverse); r = Math.max(r, Math.abs(v.x), Math.abs(v.y)); }
     r *= 1.04; eye.left = eye.bottom = -r; eye.right = eye.top = r; eye.updateProjectionMatrix();
     const { gl } = this, fog = shared.uFogOn.value, tone = new THREE.ShaderMaterial({ uniforms: { t: { value: rt.texture } }, depthTest: false, blending: THREE.NoBlending, vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: 'uniform sampler2D t;varying vec2 u;void main(){vec4 c=texture2D(t,u);vec3 x=c.rgb/max(c.a,.001)*1.15;x=clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);gl_FragColor=vec4(pow(x,vec3(.4545)),c.a);}' });
-    const haze = shared.uHaze.value.y; shared.uHaze.value.y = 0; shared.uFogOn.value = 0; gl.setClearColor('#000000', 0); gl.setRenderTarget(rt); gl.clear(); gl.render(s, eye);
+    const haze = shared.uHaze.value.y, glow = shared.uGlowK.value, night = shared.uNight.value; shared.uHaze.value.y = shared.uGlowK.value = shared.uNight.value = 0; shared.uFogOn.value = 0; gl.setClearColor('#000000', 0); gl.setRenderTarget(rt); gl.clear(); gl.render(s, eye);
     const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), tone), qs = new THREE.Scene(); q.frustumCulled = false; qs.add(q); gl.setRenderTarget(flat); gl.clear(); gl.render(qs, new THREE.Camera());
-    const px = new Uint8Array(N * N * 4); gl.readRenderTargetPixels(flat, 0, 0, N, N, px); gl.setRenderTarget(null); gl.setClearColor(shared.uFog.value, 1); shared.uFogOn.value = fog; shared.uHaze.value.y = haze;
+    const px = new Uint8Array(N * N * 4); gl.readRenderTargetPixels(flat, 0, 0, N, N, px); gl.setRenderTarget(null); gl.setClearColor(shared.uFog.value, 1); shared.uFogOn.value = fog; shared.uHaze.value.y = haze; shared.uGlowK.value = glow; shared.uNight.value = night;
     const big = document.createElement('canvas'); big.width = big.height = N; const g = big.getContext('2d')!, d = g.createImageData(N, N);
     for (let y = 0; y < N; y++) d.data.set(px.subarray((N - 1 - y) * N * 4, (N - y) * N * 4), y * N * 4); g.putImageData(d, 0, 0);
     const out = document.createElement('canvas'); out.width = out.height = 128; const o = out.getContext('2d')!; o.imageSmoothingQuality = 'high'; o.drawImage(big, 0, 0, 128, 128);

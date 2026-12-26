@@ -5,7 +5,8 @@ import type { FactionId } from '../sim/data.ts';
 import { FLEX } from './models.ts';
 import { surfaceOf } from './palette.ts';
 
-export const LIGHTS = 6;
+/** Lights with a real place in space, for the biggest flashes. Everything else shines through the light map in glow.ts. */
+export const LIGHTS = 3;
 /** Values shared by every shader in the scene. */
 export const shared = {
   uTime: { value: 0 }, uNoise: { value: null as THREE.Texture | null }, uState: { value: null as THREE.Texture | null },
@@ -14,11 +15,17 @@ export const shared = {
   uLP: { value: Array.from({ length: LIGHTS }, () => new THREE.Vector4(0, -99, 0, 1)) }, /** Distance haze for the menu scene: start, thickness, color. */
   uHaze: { value: new THREE.Vector2(0, 0) }, uHazeC: { value: new THREE.Color() },
   /** What each side leaves on the ground: 0 mire, 1 blue mire, 2 plating, 3 carved stone. */
-  uStyle: { value: new THREE.Vector2(0, 0) }, uLC: { value: Array.from({ length: LIGHTS }, () => new THREE.Vector3()) },
+  uStyle: { value: new THREE.Vector2(0, 0) },
+  /** Light lying on the map, seen from above, and how strongly surfaces take it. Then how dark it is, 0 at dusk and 1 at night. */
+  uGlow: { value: null as THREE.Texture | null }, uGlowK: { value: 0 }, uNight: { value: 0 }, uLC: { value: Array.from({ length: LIGHTS }, () => new THREE.Vector3()) },
 };
 export const PARS = `
-uniform float uTime,uFogOn;uniform sampler2D uNoise,uState;uniform vec4 uMap;uniform vec3 uFog,uHazeC;uniform vec2 uHaze;uniform vec4 uLP[${LIGHTS}];uniform vec3 uLC[${LIGHTS}];
+uniform float uTime,uFogOn,uGlowK,uNight;uniform sampler2D uNoise,uState,uGlow;uniform vec4 uMap;uniform vec3 uFog,uHazeC;uniform vec2 uHaze;uniform vec4 uLP[${LIGHTS}];uniform vec3 uLC[${LIGHTS}];
 vec3 flashes(vec3 p,vec3 n){vec3 s=vec3(0.);for(int i=0;i<${LIGHTS};i++){vec3 d=uLP[i].xyz-p;float l=length(d),k=max(0.,1.-l/uLP[i].w);s+=uLC[i]*k*k*max(0.,.35+.65*dot(n,d/max(l,.01)));}return s;}
+// Light from everything that shines nearby. Looking a little way along the surface's own direction makes the side that faces a lamp the bright one.
+vec3 spill(vec3 p,vec3 n){if(uGlowK<=0.)return vec3(0.);vec3 g=texture2D(uGlow,(p.xz+n.xz*.55+uMap.xy)*uMap.zw).rgb*uGlowK*(1.-smoothstep(.7,3.4,p.y));
+// Many lights together fill up instead of piling up, so a crowd never washes out.
+return g/(1.+.6*max(g.r,max(g.g,g.b)));}
 vec3 veil(vec3 c,vec3 p){
   if(uHaze.y>0.)c=mix(c,uHazeC,1.-exp(-max(0.,distance(p,cameraPosition)-uHaze.x)*uHaze.y));
   if(uFogOn<.5)return c;
@@ -94,8 +101,8 @@ vec3 rd=inverseTransformDirection(reflect(-normalize(vViewPosition),normal),view
 totalEmissiveRadiance+=sky*mix(vec3(.03),diffuseColor.rgb,metalnessFactor)*(1.25-roughnessFactor)*1.15*smoothstep(-.1,.5,vL.y);
 vec3 lamp=vG*(wk>3.5&&wk<4.5?.4+rim*3.:1.);if(wk>5.5&&own)lamp=mix(vD.rgb,vec3(1.),.1)*max(vG.r,max(vG.g,vG.b));
 if(wk>4.5&&wk<5.5&&own)lamp+=vD.rgb*.13*(1.-gB);
-totalEmissiveRadiance+=lamp*step(vC.z,.985)*(1.+vD.w*(.55+.35*sin(uTime*5.)))*(1.-gB*.7);
-totalEmissiveRadiance+=diffuseColor.rgb*flashes(vW,wN)+vT.rgb*vT.w*(.25+rim*.8);
+totalEmissiveRadiance+=lamp*(1.+uNight*.45)*step(vC.z,.985)*(1.+vD.w*(.55+.35*sin(uTime*5.)))*(1.-gB*.7);
+totalEmissiveRadiance+=diffuseColor.rgb*(flashes(vW,wN)+spill(vW,wN))+vT.rgb*vT.w*(.25+rim*.8);
 // Light from behind draws a clean edge around anything that matters.
 if(wk<3.5||wk>4.5)totalEmissiveRadiance+=rim*(vec3(.1,.13,.18)+vec3(.75,.86,1.05)*vC.w*smoothstep(-.25,.6,dot(wN,vec3(.3,.45,-.84))))*(1.-gB*.6);
 // Burnt edges still glow.

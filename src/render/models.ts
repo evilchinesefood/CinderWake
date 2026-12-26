@@ -322,6 +322,43 @@ export function kit(m: (name: string) => THREE.Material | undefined, q = 1) {
       else add(g, lathe([[0, -0.4], [0.2, -0.12], [0.16, 0.2], [0, 0.5]], seed), 'stone', 0, 0, 0, 0, 0, 1.2);
       return g;
     },
+    // ---- What gathers around a base as it grows; see dress.ts. Pipes run along x and are one tile long.
+    crate(seed = 0) {
+      const g = G(), one = (w: number, h: number, x: number, y: number, z: number, a: number, m: string) => { const t = G(); t.position.set(x, y, z); t.rotation.y = a; g.add(t); add(t, box(w, h, w, 0.02), m, 0, h / 2, 0); for (const s of [-1, 1]) { add(t, box(0.035, h + 0.015, w + 0.02, 0.008), 'dark', s * w * 0.32, h / 2, 0); add(t, box(w * 0.3, 0.05, 0.012, 0.004), 'steel', 0, h * 0.62, s * (w / 2 + 0.004)); } };
+      if (seed === 0) { one(0.34, 0.26, -0.03, 0, 0.02, 0.1, 'hull'); one(0.25, 0.2, 0, 0.26, 0, 0.5, 'paint'); }
+      else if (seed === 1) { for (const [x, z, h] of [[-0.1, -0.07, 0.4], [0.12, -0.05, 0.36], [0, 0.12, 0.38]]) { add(g, cyl(0.1, 0.1, h, 12), 'rust', x, h / 2, z); for (const y of [0.1, 0.72]) add(g, tor(0.1, 0.012, T, 14), 'steel', x, h * y, z, Math.PI / 2); } }
+      else { one(0.3, 0.2, 0.03, 0, 0.05, -0.2, 'paint'); for (const z of [-0.13, 0.02]) { add(g, cyl(0.055, 0.055, 0.44, 10), 'trim', -0.17, 0.24, z); add(g, sph(0.055, 10, 6), 'steel', -0.17, 0.46, z); } add(g, tor(0.1, 0.03, T, 16), 'dark', 0.03, 0.225, 0.05, Math.PI / 2); }
+      return g;
+    },
+    post() {
+      const g = G(); add(g, cyl(0.075, 0.1, 0.1, 8), 'dark', 0, 0.05, 0); add(g, cyl(0.025, 0.035, 1.12, 8), 'steel', 0, 0.6, 0); add(g, box(0.2, 0.03, 0.03, 0.01), 'steel', 0.08, 1.13, 0);
+      add(g, box(0.17, 0.07, 0.12, 0.02), 'paint', 0.17, 1.15, 0); add(g, box(0.13, 0.025, 0.09, 0.008), 'glow', 0.17, 1.105, 0); return g;
+    },
+    duct() {
+      const g = G(); for (const [z, r, m] of [[-0.075, 0.062, 'rust'], [0.075, 0.045, 'steel']] as [number, number, string][]) { add(g, cyl(r, r, 1.02, 10), m, 0, 0.065, z, 0, 0, Math.PI / 2); add(g, cyl(r + 0.022, r + 0.022, 0.06, 10), 'dark', -0.25, 0.065, z, 0, 0, Math.PI / 2); }
+      add(g, box(0.07, 0.07, 0.3, 0.015), 'dark', 0.26, 0.035, 0); return g;
+    },
+    elbow() { const g = G(); add(g, box(0.34, 0.17, 0.34, 0.04), 'trim', 0, 0.085, 0); add(g, cyl(0.09, 0.09, 0.03, 12), 'dark', 0, 0.18, 0); add(g, cyl(0.03, 0.03, 0.02, 10), 'glow', 0, 0.2, 0); return g; },
+    pod(seed = 0) {
+      const g = G(); for (const [x, z, r] of [[[-0.08, 0, 0.17], [0.13, 0.08, 0.12], [0.06, -0.14, 0.1]], [[0, 0.02, 0.2], [-0.17, -0.1, 0.09], [0.17, -0.06, 0.08]], [[-0.12, 0.08, 0.13], [0.09, 0.1, 0.14], [0, -0.12, 0.15]]][seed % 3]) { add(g, lump(r, 0.08, 5, 1.25, seed + x * 9), 'shell', x, r * 0.95, z); add(g, lump(r * 0.55, 0.05, 5, 0.8, seed), 'skin', x, r * 1.95, z); add(g, sph(r * 0.22, 8, 6), 'spot', x, r * 2.3, z); } return g;
+    },
+    bulb() {
+      const g = G(); add(g, lump(0.13, 0.14, 5, 0.6, 2), 'shell', 0, 0.04, 0); add(g, tube([[0, 0.02, 0], [-0.05, 0.4, 0.02], [0.03, 0.78, 0], [0.17, 0.95, 0]], 0.035, 14), 'skin');
+      add(g, lump(0.12, 0.07, 5, 0.7), 'skin', 0.19, 0.99, 0); add(g, sph(0.09, 12, 8), 'spot', 0.2, 0.91, 0); return g;
+    },
+    root() {
+      const g = G(); add(g, tube([[-0.52, 0.05, 0], [-0.26, 0.085, 0.055], [0, 0.05, 0], [0.26, 0.085, -0.055], [0.52, 0.05, 0]], 0.055, 12), 'skin'); add(g, tube([[-0.52, 0.045, 0.02], [-0.2, 0.05, -0.1], [0.1, 0.04, 0.09], [0.52, 0.045, 0.02]], 0.03, 12), 'shell');
+      add(g, sph(0.045, 8, 6), 'spot', 0.02, 0.105, 0); return g;
+    },
+    urn(seed = 0) {
+      const g = G(); for (const [x, z, h, r] of [[[0, 0, 0.52, 0.13], [0.17, 0.1, 0.3, 0.09], [-0.12, 0.15, 0.22, 0.08]], [[-0.07, 0, 0.36, 0.13], [0.14, -0.06, 0.56, 0.1], [0.08, 0.17, 0.2, 0.08]], [[0, 0.03, 0.42, 0.16], [-0.16, -0.12, 0.26, 0.08], [0.17, -0.1, 0.32, 0.08]]][seed % 3]) add(g, lathe([[0, 0], [r * 0.8, 0.01], [r, h * 0.62], [r * 0.45, h * 0.8], [0, h]], 5), 'stone', x, 0, z, 0, x * 7, 0);
+      add(g, tor(0.2, 0.013, T, 18), 'hum', 0, 0.12, 0.02, Math.PI / 2); return g;
+    },
+    lantern() {
+      const g = G(); add(g, lathe([[0, 0], [0.13, 0.01], [0.09, 0.16], [0.035, 0.6], [0, 0.66]], 5), 'stone'); mv(add(g, lathe([[0, 0], [0.075, 0.13], [0, 0.32]], 4), 'hum', 0, 0.82, 0), 'drift', 1.5, 0, 0.035);
+      mv(add(g, tor(0.13, 0.014, 4.6, 18), 'metal', 0, 0.96, 0, Math.PI / 2), 'spin', 0, 0, 0.8); return g;
+    },
+    inlay() { const g = G(); for (const x of [-0.25, 0.25]) { add(g, slab([[-0.24, -0.13], [0.17, -0.13], [0.24, 0], [0.17, 0.13], [-0.24, 0.13], [-0.17, 0]], 0.07, 0.014), 'metal', x, 0, 0); add(g, box(0.09, 0.012, 0.05, 0.004), 'hum', x, 0.073, 0); } return g; },
     // ---- Scenery. Always on ground nobody can walk on.
     column(seed = 0) {
       const g = G(); for (let i = 0; i < 9; i++) { const a = i * 2.4 + seed, r = i ? 0.24 + 0.22 * Math.sqrt(i) : 0, h = 1.5 - r * 0.95 + 0.4 * Math.sin(i * 5.1 + seed * 2); add(g, cyl(0.25, 0.29, h, 6), 'rock', Math.cos(a) * r, h / 2 - 0.1, Math.sin(a) * r, Math.sin(a) * 0.08, i, -Math.cos(a) * 0.08); } return g;

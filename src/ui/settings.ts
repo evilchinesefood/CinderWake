@@ -9,8 +9,8 @@ import { play, setMusic, setSound, unlock } from './audio.ts';
 import { el, store } from './dom.ts';
 import { full } from './screen.ts';
 
-export interface Choice { mine: FactionId; theirs: FactionId | 'any'; level: Level; map: string; storm: boolean; sound: boolean; music: boolean; gfx: Gfx; shake: boolean }
-export const choice: Choice = { mine: 'compact', theirs: 'any', level: 'easy', map: MAPS[0].id, storm: false, sound: true, music: true, gfx: 'auto', shake: !matchMedia('(prefers-reduced-motion: reduce)').matches, ...store.get<Partial<Choice>>('choice', {}) };
+export interface Choice { mine: FactionId; theirs: FactionId | 'any'; level: Level; map: string; storm: boolean; sound: boolean; music: boolean; gfx: Gfx; shake: boolean; night: boolean }
+export const choice: Choice = { mine: 'compact', theirs: 'any', level: 'easy', map: MAPS[0].id, storm: false, sound: true, music: true, gfx: 'auto', shake: !matchMedia('(prefers-reduced-motion: reduce)').matches, night: true, ...store.get<Partial<Choice>>('choice', {}) };
 if (!FACTIONS[choice.mine]) choice.mine = 'compact';
 if (!MAPS.some(m => m.id === choice.map)) choice.map = MAPS[0].id;
 setSound(choice.sound); setMusic(choice.music);
@@ -44,6 +44,7 @@ export function settingRows(drawn: () => void, tips: { get: () => boolean; set: 
     sound.row, song.row,
     el('div', { class: 'set' }, el('span', {}, el('b', {}, 'Graphics'), note), seg),
     flip('Screen shake', 'Big blasts shake the view a little', () => choice.shake, () => { choice.shake = !choice.shake; save(); try { stage().shake = choice.shake; } catch { /* no 3D here */ } }).row,
+    flip('Nightfall', 'Matches start at dusk and get darker', () => choice.night, () => { choice.night = !choice.night; save(); try { stage().nights = choice.night; } catch { /* no 3D here */ } }).row,
     ...(full.needed() ? [wide.row, help] : []),
     flip('Tips', 'Short hints during a match', tips.get, () => tips.set(!tips.get())).row,
   ];

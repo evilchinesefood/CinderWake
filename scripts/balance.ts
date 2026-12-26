@@ -1,4 +1,4 @@
-// Plays the AI against itself across every pairing and map. Usage: npm run balance -- [seedsPerMapSide] [level] [map,map]
+// Plays the AI against itself across every pairing and map. Usage: npm run balance -- [seedsPerMapSide] [level] [map,map or all] [seed shift, for matches not played before]
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -23,17 +23,17 @@ function play(job: Job): Result {
 if (!isMainThread) {
   for (const j of workerData as Job[]) parentPort!.postMessage(play(j));
 } else {
-  const n = Number(process.argv[2] ?? 5), level = (process.argv[3] ?? 'hard') as Level, only = process.argv[4]?.split(','), maps = MAPS.map((_, i) => i).filter(i => !only || only.includes(MAPS[i].id));
+  const n = Number(process.argv[2] ?? 5), level = (process.argv[3] ?? 'hard') as Level, only = process.argv[4] && process.argv[4] !== 'all' ? process.argv[4].split(',') : null, shift = Number(process.argv[5] ?? 0), maps = MAPS.map((_, i) => i).filter(i => !only || only.includes(MAPS[i].id));
   const jobs: Job[] = [];
   const pairs: [FactionId, FactionId][] = [];
   for (let i = 0; i < 3; i++) for (let j = i; j < 3; j++) pairs.push([FACTION_IDS[i], FACTION_IDS[j]]);
   for (const [a, b] of pairs) for (const map of maps) for (let k = 0; k < n; k++) {
-    jobs.push({ a, b, map, seed: 1000 + k * 17 + map * 101, la: level, lb: level });
-    jobs.push({ a: b, b: a, map, seed: 5000 + k * 17 + map * 101, la: level, lb: level });
+    jobs.push({ a, b, map, seed: shift + 1000 + k * 17 + map * 101, la: level, lb: level });
+    jobs.push({ a: b, b: a, map, seed: shift + 5000 + k * 17 + map * 101, la: level, lb: level });
   }
   const ladder: Job[] = [];
   for (const [la, lb] of [['normal', 'easy'], ['hard', 'normal']] as [Level, Level][])
-    for (let k = 0; k < n * 3; k++) ladder.push({ a: FACTION_IDS[k % 3], b: FACTION_IDS[(k + 1) % 3], map: maps[k % maps.length], seed: 9000 + k, la, lb });
+    for (let k = 0; k < n * 3; k++) ladder.push({ a: FACTION_IDS[k % 3], b: FACTION_IDS[(k + 1) % 3], map: maps[k % maps.length], seed: shift + 9000 + k, la, lb });
   const all = [...jobs, ...ladder], threads = Math.min(availableParallelism(), all.length), out: Result[] = [];
   const t0 = Date.now();
   await Promise.all(Array.from({ length: threads }, (_, i) => new Promise<void>((ok, bad) => {

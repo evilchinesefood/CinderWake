@@ -2,12 +2,14 @@
 import * as THREE from 'three';
 import type { FactionId } from '../sim/data.ts';
 import type { Biome } from './biome.ts';
+import type { Glow } from './glow.ts';
 import { FIRE } from './palette.ts';
 import { LIGHTS, PARS, shared } from './surface.ts';
 
 const cache = new Map<string, THREE.Color>();
 /** Hex color as linear light, cached. */
 export const lin = (hex: string) => { let c = cache.get(hex); if (!c) cache.set(hex, (c = new THREE.Color(hex))); return c; };
+const lum = new THREE.Color();
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
 /** A pile of flat cards drawn in one call. `layout` lists each per-card attribute and its size. */
@@ -71,6 +73,8 @@ float core=smoothstep(1.1,.5,y),halo=pow(max(0.,1.-y/4.),2.)*.3;vec3 c=mix(vC.rg
   /** How hard the ground just shook, 0 to 1. The renderer turns it into camera motion. */
   jolt: (x: number, z: number, k: number) => void = () => {};
 
+  /** Where light that falls on the surroundings goes. */
+  glow: Glow | null = null;
   /** Marks the ground for good: a burn, or a crater where the blast was big enough. */
   scar: (x: number, z: number, r: number, crater: boolean) => void = () => {};
 
@@ -166,7 +170,11 @@ float core=smoothstep(1.1,.5,y),halo=pow(max(0.,1.-y/4.),2.)*.3;vec3 c=mix(vC.rg
     for (const b of this.bits) { const k = b.t / b.life, fade = b.tex === 1 ? Math.min(1, k * 6) * (1 - k) : 1 - k * k; this.cards.push(b.x, b.y, b.z, b.r0 + (b.r1 - b.r0) * k, b.rot, b.r, b.g, b.b, b.a * fade, b.add, b.tex); }
     for (const s of this.streaks) { const k = s.t / s.life; this.lines.push(...s.a, ...s.b, s.c.r * s.k, s.c.g * s.k, s.c.b * s.k, 1, s.w, k, s.style); }
     const L = [...this.flashes].sort((p, q) => q.k * (1 - q.t / q.life) - p.k * (1 - p.t / p.life));
-    for (let i = 0; i < LIGHTS; i++) { const f = L[i], v = shared.uLP.value[i], c = shared.uLC.value[i]; if (!f) { c.set(0, 0, 0); continue; } const k = f.k * (1 - f.t / f.life) ** 2; v.set(f.x, f.y, f.z, f.r); c.set(f.c.r * k, f.c.g * k, f.c.b * k); this.mark('glow', f.x, f.z, f.r * 0.8, f.c, k * 0.09, 1); }
+    // The biggest few light things from where they really are. The rest go to the light map, which has room for all of them.
+    for (let i = 0; i < LIGHTS; i++) if (!L[i]) shared.uLC.value[i].set(0, 0, 0);
+    L.forEach((f, i) => { const k = f.k * (1 - f.t / f.life) ** 2; if (i < LIGHTS) { shared.uLP.value[i].set(f.x, f.y, f.z, f.r); shared.uLC.value[i].set(f.c.r * k, f.c.g * k, f.c.b * k); this.mark('glow', f.x, f.z, f.r * 0.8, f.c, k * 0.09, 1); } else this.glow?.add(f.x, f.z, f.r, f.c, k * 0.8); });
+    // Fire gives off light for as long as it burns.
+    if (this.glow) for (const b of this.bits) if (b.add && b.tex === 1 && b.r0 + b.r1 > 0.9) { const k = b.t / b.life; this.glow.add(b.x, b.z, 1.6 + (b.r0 + b.r1), lum.setRGB(b.r, b.g, b.b), 0.22 * (1 - k), false); }
     this.marks.commit(); this.cards.commit(); this.lines.commit();
   }
 }

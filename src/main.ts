@@ -3,6 +3,7 @@ import '@fontsource/saira-condensed/latin-700.css';
 import './style.css';
 import { ambience, music, unlock } from './ui/audio.ts';
 import { el } from './ui/dom.ts';
+import { AI } from './sim/ai.ts';
 import { BUILDINGS, UNITS } from './sim/data.ts';
 import { Game } from './ui/game.ts';
 import type { MatchSetup } from './ui/game.ts';
@@ -31,7 +32,7 @@ function start(s: MatchSetup, from?: Kept) {
   }
   // Only once the new match is really there does the one that was waiting go.
   if (!from) forget();
-  if (new URLSearchParams(location.search).has('debug')) Object.assign(window, { game, defs: { UNITS, BUILDINGS } });
+  if (new URLSearchParams(location.search).has('debug')) Object.assign(window, { game, defs: { UNITS, BUILDINGS }, AI });
 }
 // The phone's own menu on the app icon can open a page directly.
 const wish = new URLSearchParams(location.search).get('go');
