@@ -8,6 +8,11 @@ target=${CINDERWAKE_TARGET:-johnayers@johndayers.com:/home/johnayers/dev.jdayers
 page=${CINDERWAKE_URL:-https://dev.jdayers.com/cinderwake/}
 dry=(); [ "${1:-}" = "--check" ] && dry=(-n -v)
 
+# Say what is missing before spending a minute on the build.
+node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)' 2>/dev/null || { echo "This needs Node 22.18 or newer. You have $(node -v 2>/dev/null || echo none)." >&2; exit 1; }
+command -v rsync >/dev/null || { echo "This needs rsync, which is not installed." >&2; exit 1; }
+case $target in *:*) ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 "${target%%:*}" true || { echo "Could not sign in to the server with this computer's SSH key." >&2; exit 1; };; esac
+
 [ -d node_modules ] || npm ci
 npm test
 npm run build
