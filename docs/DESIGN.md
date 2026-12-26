@@ -43,6 +43,16 @@ Cinder is gathered by workers automatically. Ichor comes from a tap building on 
 - **The simulation is separate and repeatable.** Fixed 20 steps a second, seeded randomness, and every action is a plain command. That allows headless tests, AI against AI balance runs, and online play later by exchanging commands.
 - **Flow-field pathing.** One path calculation serves every unit going to the same place.
 
+## How it looks
+
+- **Reading a fight.** Units are lit more than the ground, with a bright edge from behind. Paint on the armor itself is blue for you and red for the enemy, whatever the faction. Rings only back that up.
+- **Three places.** `src/render/biome.ts` gives each map its ground, light, air and scenery. The Throat is black rock over live fire, Ossuary Flats is pale silt and giant ribs, and The Sump is rust and standing water. Big scenery stands only where nobody can walk.
+- **Damage and wreckage.** Units leave burnt bodies and pieces that bounce and settle. Buildings char, buckle and burn as they lose health, then collapse in stages. All of it is only drawing: the match rules never see it.
+- **Bases.** Compact ground is plated, Choir ground is laid with carved stone, Bloom ground is mire. Cranes run and lamps brighten while a building works, and its door opens when a unit comes out.
+- **Weather.** Embers, dust or drizzle, low mist, slow cloud shadows and heat shimmer. Mist, cloud shadows and shimmer are skipped on the light setting.
+- **Menus.** The home screen is a live camp of the faction and map you picked last. A device too slow for it gets a still picture. Browsers without 3D get a painted one.
+- **Shake.** Big blasts shake the view a little. It can be turned off on the home screen or the pause panel, and starts off for people whose device asks for less motion.
+
 ## Art direction samples
 
 Blacksite was chosen and is what the game now looks like. These are the original mockups, each showing the same battle built from the same original 3D models. Render them again with `node art/shoot.mjs`.

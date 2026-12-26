@@ -4,9 +4,11 @@ import { BUILDINGS, FACTIONS, TICK, UNITS } from '../sim/data.ts';
 import type { BuildingDef, FactionId } from '../sim/data.ts';
 import { isAir } from '../sim/world.ts';
 import type { Building, Team, Unit, World } from '../sim/world.ts';
+import { biomeOf } from './biome.ts';
+import type { Biome } from './biome.ts';
 import { Camera, VIEW } from './camera.ts';
 import { Fx, lin } from './fx.ts';
-import { FIRE, FOE, FRIEND, GOLD, ICHOR, ORE, rgba } from './palette.ts';
+import { FIRE, FOE, FRIEND, GOLD, ICHOR, ORE, PAINT, rgba } from './palette.ts';
 import { stage } from './stage.ts';
 import type { Stage } from './stage.ts';
 import { Batch, shared } from './surface.ts';
@@ -20,7 +22,10 @@ export interface ViewState {
   box: { x0: number; y0: number; x1: number; y1: number } | null;
 }
 /** What the eye remembers about a unit between frames: smoothed facing, travel, kick and damage. */
-interface Seen { yaw: number; dist: number; kick: number; flash: number; hp: number; x: number; y: number; aim: number; frame: number; puff: number }
+interface Seen { yaw: number; dist: number; kick: number; flash: number; hp: number; x: number; y: number; aim: number; frame: number; puff: number; /** Doors: seconds left open, and how open. Then how busy the building looks. */ hold: number; door: number; work: number }
+/** Something destroyed: a burnt unit on its side, or a building going down. */
+interface Wreck { name: string; f: FactionId; alt: boolean; building: boolean; x: number; y: number; h: number; vh: number; vx: number; vy: number; yaw: number; tip: number; to: number; k: number; top: number; size: number; t: number; life: number; next: number }
+interface Shard { seed: number; f: FactionId; alt: boolean; x: number; h: number; y: number; vx: number; vh: number; vy: number; yaw: number; tip: number; spin: number; k: number; t: number; life: number; hot: number }
 const FLY = 1.55;
 /** Height shots leave from, by role. */
 const MUZZLE: Record<string, number> = { worker: 0.3, front: 0.45, ranged: 0.6, raider: 0.42, siege: 0.8, flyer: 0, turret: 1.15 };
@@ -33,18 +38,22 @@ export class Renderer {
   private s: Stage; private land: Terrain; private batches = new Map<string, Batch>(); private eye = new Map<number, Seen>(); private c: CanvasRenderingContext2D; private frame = 0; private dpr = 1;
   private state: THREE.DataTexture; private px: Uint8Array<ArrayBuffer>; private fogA: Float32Array; private mireA: [Float32Array, Float32Array];
   private fog = document.createElement('canvas'); private fogPx: ImageData; private miniBase = document.createElement('canvas');
-  private rocks: { x: number; y: number; z: number; r: number; a: number; k: number }[] = [];
+  private rocks: { x: number; y: number; z: number; r: number; a: number; k: number }[] = []; private props: { name: string; seed: number; x: number; y: number; z: number; r: number; a: number }[] = [];
+  private wrecks: Wreck[] = []; private shards: Shard[] = []; private bio: Biome; private claims: [Float32Array, Float32Array]; private claimT = 0;
+  /** How much camera shake is left. */ private shake = 0;
 
   constructor(world: World, view: ViewState) {
     this.world = world; this.view = view; this.s = stage(); this.canvas = this.s.canvas; this.over.className = 'over'; this.c = this.over.getContext('2d')!;
     const { w, h } = world.map; this.cam.mapW = w; this.cam.mapH = h;
-    this.land = makeTerrain(this.s.gl, world.map); this.s.scene.add(this.land.mesh); this.s.onRestore = () => this.land.repaint();
-    this.fx = new Fx(this.s.scene); this.fx.height = this.land.height;
+    this.bio = biomeOf(world.map.def.id); this.s.mood(this.bio); this.land = makeTerrain(this.s.gl, world.map, this.bio); this.s.scene.add(this.land.mesh); this.s.onRestore = () => this.land.repaint();
+    this.fx = new Fx(this.s.scene); this.fx.height = this.land.height; this.fx.air = this.bio.air; this.fx.mist = this.bio.mist;
+    this.fx.jolt = (x, z, k) => { const far = Math.hypot(x - this.cam.x, z - this.cam.y); this.shake = Math.min(1, Math.max(this.shake, k * Math.max(0, 1 - far / 16))); };
+    const style = (t: Team) => { const f = world.teams[t].faction; return f === 'compact' ? 2 : f === 'choir' ? 3 : this.alt(t) ? 1 : 0; }; shared.uStyle.value.set(style(view.me), style((1 - view.me) as Team));
     const W = w + RIM * 2, H = h + RIM * 2; this.px = new Uint8Array(W * H * 4); this.state = new THREE.DataTexture(this.px, W, H); this.state.magFilter = this.state.minFilter = THREE.LinearFilter;
     shared.uState.value = this.state; shared.uMap.value.set(RIM, RIM, 1 / W, 1 / H); shared.uFogOn.value = 1;
-    this.fogA = new Float32Array(w * h).fill(1); this.mireA = [new Float32Array(w * h), new Float32Array(w * h)];
+    this.fogA = new Float32Array(w * h).fill(1); this.mireA = [new Float32Array(w * h), new Float32Array(w * h)]; this.claims = [new Float32Array(w * h), new Float32Array(w * h)];
     this.fog.width = this.miniBase.width = w; this.fog.height = this.miniBase.height = h; this.fogPx = new ImageData(w, h);
-    const m = this.miniBase.getContext('2d')!; m.fillStyle = '#23262c'; m.fillRect(0, 0, w, h); m.fillStyle = '#5b616b'; for (let i = 0; i < w * h; i++) if (world.map.wall[i]) m.fillRect(i % w, (i / w) | 0, 1, 1);
+    const m = this.miniBase.getContext('2d')!; m.fillStyle = this.bio.mini[0]; m.fillRect(0, 0, w, h); m.fillStyle = this.bio.mini[1]; for (let i = 0; i < w * h; i++) if (world.map.wall[i]) m.fillRect(i % w, (i / w) | 0, 1, 1);
     this.scatter(); for (let i = 0; i < 40; i++) this.sight(0.1);
   }
   /** Loose stone. Anything big enough to look solid sits on ground that already is. */
@@ -53,11 +62,26 @@ export class Renderer {
     for (let i = 0; i < 520; i++) {
       const x = -RIM + spot(i) * (w + RIM * 2), z = -RIM + spot(i + 0.5) * (h + RIM * 2), cx = Math.floor(x), cy = Math.floor(z), off = cx < 0 || cy < 0 || cx >= w || cy >= h, solid = off || wall[cy * w + cx];
       const r = solid ? 0.12 + spot(i + 0.2) ** 2 * 0.5 : 0.04 + spot(i + 0.2) ** 3 * 0.11; if (!solid && spot(i + 0.7) > 0.7) continue;
-      this.rocks.push({ x, z, r, y: this.land.height(x, z) + r * 0.1, a: spot(i + 0.9) * 6.28, k: i % 4 });
+      this.rocks.push({ x, z, r, y: this.land.height(x, z) + r * 0.1, a: spot(i + 0.9) * 6.28, k: (i % 4) + this.bio.stone * 10 });
+    }
+    // Big scenery stands only where nobody can walk: on the walls, and past the far edges.
+    const set = (name: string, i: number, x: number, z: number, r: number) => this.props.push({ name, seed: i % 3, x, z, r, y: this.land.height(x, z) - 0.06, a: name === 'ribs' || name === 'pipes' || name === 'hulk' ? (spot(i + 0.31) - 0.5) * 1.3 + (spot(i + 0.4) > 0.5 ? 3.14 : 0) : spot(i + 0.31) * 6.28 });
+    let n = 0;
+    for (const [wx, wy, rx, ry] of this.world.map.def.walls) for (const [ex, ey] of [[wx, wy], [w - wx, h - wy]]) {
+      const count = Math.max(1, Math.round((rx * ry) / 4.2));
+      for (let j = 0; j < count; j++) {
+        const i = n++, a = spot(i + 0.11) * 6.28, d = count > 1 ? 0.3 + spot(i + 0.17) * 0.3 : 0, x = ex + Math.cos(a) * rx * d, z = ey + Math.sin(a) * ry * d;
+        if (x > 0 && z > 0 && x < w && z < h) set(this.bio.high[i % this.bio.high.length], i, x, z, Math.min(1.05, Math.min(rx, ry) * 0.42));
+      }
+    }
+    for (let j = 0; j < 46; j++) {
+      const i = 100 + j, side = j % 4, t = spot(i + 0.13), deep = 2.6 + spot(i + 0.19) * (RIM - 5);
+      const [x, z] = side < 2 ? [-6 + t * (w + 12), -deep] : side === 2 ? [-deep, t * h * 0.92] : [w + deep, t * h * 0.92];
+      set(this.bio.edge[(j >> 2) % this.bio.edge.length], i, x, z, 0.9 + spot(i + 0.23) * 1.1);
     }
   }
   dispose() {
-    for (const b of this.batches.values()) b.dispose(); this.fx.dispose(); this.land.mesh.removeFromParent(); this.land.dispose(); this.state.dispose(); this.s.onRestore = null; shared.uFogOn.value = 0;
+    for (const b of this.batches.values()) b.dispose(); this.fx.dispose(); this.land.mesh.removeFromParent(); this.land.dispose(); this.state.dispose(); this.s.onRestore = null; shared.uFogOn.value = 0; shared.uStyle.value.set(0, 0);
     this.canvas.remove(); this.over.remove();
   }
   resize() {
@@ -89,13 +113,59 @@ export class Renderer {
         if (e.k === 'launch') { this.fx.launch(from, f); continue; }
         this.fx.shot(from, [x, e.air ? FLY : 0.4, y], f, (u?.damage ?? 17) > 15, !!u && u.range < 2.2 && role !== 'raider' || role === 'worker');
       } else if (e.k === 'blast') this.fx.blast(e.x, e.y, e.r, f);
-      else if (e.k === 'death') this.fx.death(e.x, UNITS[e.def]?.role === 'flyer' ? FLY : 0, e.y, e.size, f, e.building);
-      else this.fx.ping(e.x, e.y, FIRE[f][0], e.k === 'built' ? 2.6 : 0.9);
+      else if (e.k === 'death') { this.fx.death(e.x, UNITS[e.def]?.role === 'flyer' ? FLY : 0, e.y, e.size, f, e.building); this.wreck(e); }
+      else if (e.k === 'trained') this.open(e.x, e.y, e.team);
+      if (e.k === 'trained' || e.k === 'built') this.fx.ping(e.x, e.y, FIRE[f][0], e.k === 'built' ? 2.6 : 0.9);
+    }
+  }
+
+  /** Holds the nearest building's door open for a unit that just came out. */
+  private open(x: number, y: number, team: Team) {
+    let best = 9, who = 0; for (const b of this.world.buildings) if (b.team === team && b.done) { const d = Math.hypot(b.x - x, b.y - y) - b.def.size / 2; if (d < best) { best = d; who = b.id; } }
+    const s = this.eye.get(who); if (s) s.hold = 0.9;
+  }
+  /** Leaves something behind: the burnt body, and pieces that fly off, bounce and settle. */
+  private wreck(e: { x: number; y: number; def: string; team: Team; size: number; building: boolean }) {
+    const u = UNITS[e.def], d = u ?? BUILDINGS[e.def], f = d.faction, alt = this.alt(e.team), air = u?.role === 'flyer', k = this.s.scale(e.def), h = air ? FLY : 0;
+    let yaw = e.building ? (BUILDINGS[e.def].role === 'turret' ? 0 : Math.PI / 2) : Math.random() * 6.28; if (u) { let near = 0.8; for (const s of this.eye.values()) { const q = Math.hypot(s.x - e.x, s.y - e.y); if (q < near) { near = q; yaw = s.yaw; } } }
+    if (this.wrecks.length > 44) this.wrecks.shift();
+    this.wrecks.push({ name: e.def, f, alt, building: e.building, x: e.x, y: e.y, h, vh: air ? 0.6 : 0, vx: Math.cos(yaw) * (air ? 1.4 : 0), vy: Math.sin(yaw) * (air ? 1.4 : 0), yaw, tip: 0, to: (Math.random() < 0.5 ? -1 : 1) * (e.building ? 0.1 : 0.16 + Math.random() * 0.2), k, top: this.s.model(e.def, f, alt).top * k, size: e.size, t: 0, life: e.building ? 26 : f === 'bloom' ? 9 : 17, next: 0.15 });
+    const n = e.building ? 20 : u.role === 'worker' ? 3 : 4 + Math.round(e.size * 3), base = f === 'compact' ? 0 : f === 'bloom' ? 2 : 4;
+    for (let i = 0; i < n; i++) {
+      if (this.shards.length > 150) this.shards.shift(); const a = Math.random() * 6.28, v = (e.building ? 3.4 : 2.2) * (0.35 + Math.random());
+      this.shards.push({ seed: base + (i % 2), f, alt, x: e.x + Math.cos(a) * e.size * 0.5, y: e.y + Math.sin(a) * e.size * 0.5, h: h + 0.3 + Math.random() * (e.building ? 1.2 : 0.3), vx: Math.cos(a) * v, vy: Math.sin(a) * v, vh: 2.5 + Math.random() * (e.building ? 4 : 2.6), yaw: a, tip: a, spin: (Math.random() - 0.5) * 16, k: (e.building ? 0.5 : 0.3) * (0.5 + Math.random() * 0.8), t: 0, life: (e.building ? 20 : 11) * (0.7 + Math.random() * 0.5), hot: Math.random() < 0.5 ? 1 : 0 });
+    }
+  }
+  private remains(dt: number, on: (x: number, y: number, r?: number) => boolean) {
+    const { fx } = this, keep = <T extends { t: number; life: number }>(a: T[]) => { let n = 0; for (const p of a) if ((p.t += dt) < p.life) a[n++] = p; a.length = n; }; keep(this.wrecks); keep(this.shards);
+    for (const w of this.wrecks) {
+      const sink = Math.max(0, w.t - w.life + 3) / 3, see = on(w.x, w.y, 2) && this.visible(w.x, w.y);
+      if (w.building) {
+        // Down in stages: it shudders, drops, and stays as a burnt stump until the ground takes it.
+        const go = Math.min(1, w.t / 1.5), fall = go * go, shiver = (1 - go) * 0.07;
+        if (w.t < 1.5 && w.t > w.next && see) { w.next += 0.16; const a = Math.random() * 6.28, r = Math.random() * w.size; fx.blast(w.x + Math.cos(a) * r, w.y + Math.sin(a) * r, 0.45 + Math.random() * 0.4, w.f, 0.5); }
+        else if (w.t > 1.5 && w.t > w.next && see) { w.next = w.t + 0.35; if (sink < 0.4) fx.smoke(w.x + (Math.random() - 0.5) * w.size, w.top * 0.2, w.y + (Math.random() - 0.5) * w.size, w.t < 9); }
+        if (see) this.batch(w.name, w.f, w.alt).put(w.x + Math.sin(w.t * 71) * shiver, -w.top * (0.76 * fall + 0.4 * sink), w.y + Math.cos(w.t * 57) * shiver, w.yaw + fall * 0.05, w.k, { tip: w.to * fall, harm: w.t < 1.5 ? 0.6 + 0.3 * go : 0.995 });
+        continue;
+      }
+      if (w.h > 0) { w.vh -= dt * 7; w.h += w.vh * dt; w.x += w.vx * dt; w.y += w.vy * dt; w.tip -= dt * 0.9; if (see && Math.random() < dt * 30) fx.smoke(w.x, w.h, w.y, true); if (w.h <= 0) { w.h = 0; if (see) fx.blast(w.x, w.y, 0.6, w.f, 0.5); } }
+      else w.tip += (w.to - w.tip) * Math.min(1, dt * 9);
+      if (!see) continue;
+      if (w.t < 5 && w.f === 'compact' && Math.random() < dt * 3) fx.smoke(w.x, 0.3, w.y);
+      this.batch(w.name, w.f, w.alt).put(w.x, w.h - 0.05 - sink * (w.top + 0.3), w.y, w.yaw, w.k, { tip: w.tip, harm: 0.995 }); fx.mark('shade', w.x, w.y, w.size * 1.5, BLACK, 1, 0.5 * (1 - sink));
+    }
+    for (const p of this.shards) {
+      if (p.vh || p.h > 0.06) {
+        p.vh -= dt * 11; p.h += p.vh * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.tip += p.spin * dt; p.yaw += p.spin * 0.4 * dt;
+        if (p.h < 0.06) { p.h = 0.06; if (p.vh < -1.4) { p.vh *= -0.32; p.vx *= 0.5; p.vy *= 0.5; p.spin *= 0.5; } else { p.vh = 0; p.tip = Math.round(p.tip / Math.PI) * Math.PI + (p.seed % 2 ? 0.2 : -0.12); } }
+        if (p.hot && p.t < 0.8 && Math.random() < dt * 14 && on(p.x, p.y)) fx.spark(p.x, p.h, p.y, FIRE[p.f][1]);
+      }
+      if (on(p.x, p.y) && this.visible(p.x, p.y)) this.batch('shard', p.f, p.alt, p.seed).put(p.x, p.h - Math.max(0, p.t - p.life + 2) * 0.2, p.y, p.yaw, p.k, { tip: p.tip, harm: p.hot * 0.4 * Math.exp(-p.t * 1.5) + 0.02 });
     }
   }
 
   private recall(id: number, x: number, y: number, yaw: number, hp: number): Seen {
-    let s = this.eye.get(id); if (!s) { s = { yaw, dist: 0, kick: 0, flash: 0, hp, x, y, aim: 0, frame: 0, puff: Math.random() }; this.eye.set(id, s); }
+    let s = this.eye.get(id); if (!s) { s = { yaw, dist: 0, kick: 0, flash: 0, hp, x, y, aim: 0, frame: 0, puff: Math.random(), hold: 0, door: 0, work: 0 }; this.eye.set(id, s); }
     if (hp < s.hp - 0.01) s.flash = Math.min(1, s.flash + 0.55); s.hp = hp; s.frame = this.frame; return s;
   }
 
@@ -103,19 +173,23 @@ export class Renderer {
     if (this.s.pace()) this.resize();
     const { cam, world: w, view, fx } = this, me = view.me, now = (this.time += dt); this.frame++; shared.uTime.value = now % 900;
     cam.step(dt); this.sight(dt);
+    // Shake moves the whole view, bars included, and is put back before anyone taps.
+    this.shake *= Math.exp(-dt * 5.5); const q = this.s.shake && this.shake > 0.01 ? (this.shake * this.shake * 9) / cam.zoom : 0, jx = Math.sin(now * 61) * q, jy = Math.cos(now * 47) * q; cam.x += jx; cam.y += jy;
     const box = cam.bounds(1.5), on = (x: number, y: number, r = 0) => x > box[0] - r && x < box[2] + r && y > box[1] - r && y < box[3] + r; fx.step(dt, box);
     for (const b of this.batches.values()) b.clear();
     const lit = this.s.level.shadow > 0, blob = lit ? 0.45 : 0.75, ex = w.teams[me].explored, friend = lin(FRIEND), foe = lin(FOE);
 
     for (const r of this.rocks) if (on(r.x, r.z)) this.batch('rock', 'compact', false, r.k).put(r.x, r.y, r.z, r.a, r.r, { phase: r.k });
     for (const o of w.wells) if (on(o.x, o.y, 1) && ex[w.cell(o.x, o.y)]) { this.batch('well').put(o.x, 0, o.y, 0, 0.98); fx.mark('glow', o.x, o.y, 2.1, lin(ICHOR), 0.26 + 0.08 * Math.sin(now * 1.8 + o.x), 1); }
+    for (const p of this.props) if (on(p.x, p.z, 5)) { this.batch(p.name, 'compact', false, p.seed).put(p.x, p.y, p.z, p.a, p.r, { phase: p.seed }); if (p.name === 'vent' && Math.random() < dt * 1.6) { fx.smoke(p.x, p.y + 0.9 * p.r, p.z); if (Math.random() < 0.6) fx.spark(p.x, p.y + 0.8 * p.r, p.z, '#ff7a26'); } }
+    this.remains(dt, on); if (lit) fx.haze(cam.x, cam.y, Math.max(cam.vw, cam.vh) / cam.zoom);
     for (const n of w.nodes) if (on(n.x, n.y) && ex[w.cell(n.x, n.y)]) { const k = 0.55 + 0.45 * (n.amount / n.max); this.batch('cinder').put(n.x, 0, n.y, n.id * 1.7, k * 1.25, { phase: n.id % 9 }); fx.mark('glow', n.x, n.y, 1.25, lin('#ff5414'), 0.16 * k, 1); }
 
     for (const b of w.buildings) if (on(b.x, b.y, 2) && w.canSee(me, b)) this.building(b, dt, blob, b.team === me ? friend : foe);
     // Enemy buildings remembered from earlier scouting, drawn cold and dim.
     for (const g of w.teams[me].seen.values()) {
       const b = w.byId.get(g.id); if (!on(g.x, g.y, 2) || (b && w.canSee(me, b))) continue;
-      const t = (1 - me) as Team; this.batch(g.def.id, g.def.faction, this.alt(t)).put(g.x, 0, g.y, Math.PI / 2, this.s.scale(g.def.id), { tint: GREY, mix: 1.2 }); fx.mark('corners', g.x, g.y, g.def.size / 2, foe, 0.6, 0.8, 0.05);
+      const t = (1 - me) as Team; this.batch(g.def.id, g.def.faction, this.alt(t)).put(g.x, 0, g.y, g.def.role === 'turret' ? 0 : Math.PI / 2, this.s.scale(g.def.id), { tint: GREY, mix: 1.2 }); fx.mark('corners', g.x, g.y, g.def.size / 2, foe, 0.6, 0.8, 0.05);
     }
     const bars: [number, number, number, number, number, boolean][] = [], turnK = 1 - Math.exp(-dt * 13);
     for (const u of w.units) {
@@ -126,9 +200,9 @@ export class Renderer {
       // Units without a gun to kick back throw their whole weight at the target instead.
       const lunge = u.def.range < 2.2 && u.def.faction !== 'compact' ? s.kick * 0.22 : 0, hum = u.def.faction === 'choir' || u.def.id === 'skiff' ? 0.05 + 0.035 * Math.sin(now * 2.2 + u.id) : 0;
       const h = air ? FLY + 0.07 * Math.sin(now * 2.1 + u.id) : hum, dx = Math.cos(s.yaw), dy = Math.sin(s.yaw);
-      this.batch(u.def.id, u.def.faction, this.alt(u.team)).put(x + dx * lunge, h, y + dy * lunge, s.yaw, this.s.scale(u.def.id), { phase: (u.id * 1.7) % 40, dist: s.dist, recoil: s.kick, tint: s.flash > 0.03 ? WHITE : undefined, mix: s.flash * 0.75 });
+      this.batch(u.def.id, u.def.faction, this.alt(u.team)).put(x + dx * lunge, h, y + dy * lunge, s.yaw, this.s.scale(u.def.id), { phase: (u.id * 1.7) % 40, dist: s.dist, recoil: s.kick, tint: s.flash > 0.03 ? WHITE : undefined, mix: s.flash * 0.75, lit: 1, team: lin(PAINT[mine ? 0 : 1]), harm: Math.max(0, 0.7 - u.hp / u.def.hp) * 0.6 });
       fx.mark('shade', x + (air ? 0.35 : 0), y + (air ? 0.3 : 0), r * (air ? 1.3 : 1.55), BLACK, 1, air ? 0.5 : blob, 0, 0, r * (air ? 1.1 : 1.35));
-      fx.mark('ring', x, y, r * 1.28, sel ? WHITE : mine ? friend : foe, sel ? 0.95 : 0.6, 1, sel ? 0.055 : 0.045);
+      fx.mark('ring', x, y, r * 1.42, sel ? WHITE : mine ? friend : foe, sel ? 0.95 : 0.6, 1, sel ? 0.055 : 0.045);
       if (u.def.faction === 'compact' && u.def.role !== 'worker' && u.still >= 1.5 * TICK) fx.mark('arc', x, y, r * 1.62, lin(GOLD), 1.2, 0.9, 0.08, s.yaw);
       if (u.carry) { const cx = x - dx * 0.24, cy = y - dy * 0.24; this.batch('cinder').put(cx, h + 0.36, cy, u.id, 0.34); fx.card(cx, h + 0.5, cy, 0.3, lin(ORE), 0.9, 0.7); }
       if (sel || u.hp < u.def.hp) bars.push([x, y, h + 0.62 + r * 0.9, Math.max(0.7, r * 2), u.hp / u.def.hp, mine]);
@@ -144,7 +218,7 @@ export class Renderer {
     if (view.ghost) this.ghost(view.ghost);
     for (const id of view.selected) { const b = w.byId.get(id); if (b?.kind === 'building' && b.rally) fx.mark('ring', b.rally[0], b.rally[1], 0.4, friend, 1.4, 1, 0.08); }
     fx.draw(); for (const b of this.batches.values()) b.commit();
-    this.land.show(box[1], box[3], this.s.level.shadow === 0); this.aim(); this.s.post.render(this.s.scene, this.s.cam, now); this.paper(alpha, bars);
+    this.land.show(box[1], box[3], this.s.level.shadow === 0); this.aim(); this.s.post.render(this.s.scene, this.s.cam, now); this.paper(alpha, bars); cam.x -= jx; cam.y -= jy;
   }
   private aim() {
     const { cam, s } = this, d = cam.dist, c = s.cam; c.fov = VIEW.fov; c.near = d * 0.35; c.far = d * 3.4; c.position.set(cam.x, d * VIEW.sin, cam.y + d * VIEW.cos); c.rotation.set(-VIEW.tilt, 0, 0); c.updateProjectionMatrix(); c.updateMatrixWorld();
@@ -155,7 +229,9 @@ export class Renderer {
   private building(b: Building, dt: number, blob: number, tint: THREE.Color) {
     const { world: w, fx, view } = this, hs = b.def.size / 2, k = this.s.scale(b.def.id), m = this.s.model(b.def.id, b.def.faction), sel = view.selected.has(b.id), s = this.recall(b.id, b.x, b.y, 0, b.done ? b.hp : 0), yaw = b.def.role === 'turret' ? 0 : Math.PI / 2;
     const foe = b.target ? w.byId.get(b.target) : undefined; if (foe) s.aim = turn(s.aim, Math.atan2(foe.y - b.y, foe.x - b.x), 1 - Math.exp(-dt * 9)); s.kick *= Math.exp(-dt * 8); s.flash *= Math.exp(-dt * 10);
-    this.batch(b.def.id, b.def.faction, this.alt(b.team)).put(b.x, 0, b.y, yaw, k, { phase: (b.id * 1.7) % 40, recoil: s.kick, aim: s.aim, tint: s.flash > 0.03 ? WHITE : undefined, mix: s.flash * 0.45, cut: b.done ? undefined : 0.12 + b.progress * m.top });
+    // The door is up just before a unit is ready and while it walks out. Lamps and cranes run while there is work.
+    const q = b.queue[0], turret = b.def.role === 'turret'; s.hold -= dt; s.door += ((s.hold > 0 || (q && q.left < TICK * 0.45) ? 1 : 0) - s.door) * (1 - Math.exp(-dt * 8)); s.work += ((b.done && (q || b.def.role === 'tap') ? 1 : 0) - s.work) * (1 - Math.exp(-dt * 3));
+    this.batch(b.def.id, b.def.faction, this.alt(b.team)).put(b.x, 0, b.y, yaw, k, { phase: (b.id * 1.7) % 40, recoil: turret ? s.kick : b.def.faction === 'bloom' ? s.door * -0.9 : s.door, aim: s.aim, work: s.work, lit: 0.45, team: lin(PAINT[b.team === this.view.me ? 0 : 1]), harm: b.done ? Math.max(0, 0.72 - b.hp / b.def.hp) * 1.1 : 0, tint: s.flash > 0.03 ? WHITE : undefined, mix: s.flash * 0.45, cut: b.done ? undefined : 0.12 + b.progress * m.top });
     fx.mark('shade', b.x + 0.1, b.y + 0.08, hs * 1.6, BLACK, 1, blob + 0.15); fx.mark('corners', b.x, b.y, hs + 0.08, sel ? WHITE : tint, sel ? 1.4 : 0.9, 1, sel ? 0.1 : 0.06);
     if (!b.done) { fx.mark('plot', b.x, b.y, hs, tint, 0.5, 0.5, 0.05); if (Math.random() < dt * 9) fx.spark(b.x + (Math.random() - 0.5) * hs * 1.6, 0.1 + b.progress * m.top * k, b.y + (Math.random() - 0.5) * hs * 1.6, FIRE[b.def.faction][0]); return; }
     if (b.def.role !== 'turret') fx.mark('glow', b.x, b.y + hs * 0.9, hs * 1.7, lin(b.def.role === 'tap' ? ICHOR : FIRE[b.def.faction][1]), b.queue.length ? 0.2 + 0.08 * Math.sin(this.time * 5) : 0.11, 1);
@@ -169,16 +245,26 @@ export class Renderer {
     this.batch(g.def.id, g.def.faction).put(x, 0.02, y, g.def.role === 'turret' ? 0 : Math.PI / 2, this.s.scale(g.def.id), { tint: c, mix: 0.8, alpha: 0.62 });
     fx.mark('plot', x, y, g.def.size / 2, c, 1.1, 0.9, 0.08); if (g.def.range) fx.mark('ring', x, y, g.def.range + 1, c, 0.8, 0.7, 0.07);
   }
+  /** Marks the ground each base has claimed. Enemy ground shows only around buildings you have seen. */
+  private stake() {
+    const { world: w } = this, me = this.view.me, { w: mw, h: mh } = w.map;
+    for (const t of [0, 1] as Team[]) {
+      const c = this.claims[t]; c.fill(0); if (w.teams[t].faction === 'bloom') continue;
+      const at = [...w.buildings.filter(b => b.team === t && (t === me || w.canSee(me, b))).map(b => [b.x, b.y, b.def.size / 2 + (b.done ? 1.9 : 0.5 + b.progress * 1.2)]), ...(t === me ? [] : [...w.teams[me].seen.values()].map(g => [g.x, g.y, g.def.size / 2 + 1.9]))];
+      for (const [x, y, r] of at) for (let j = Math.max(0, Math.floor(y - r - 1)); j < Math.min(mh, y + r + 1); j++) for (let i = Math.max(0, Math.floor(x - r - 1)); i < Math.min(mw, x + r + 1); i++) { const q = j * mw + i; if (!w.map.wall[q]) c[q] = Math.max(c[q], Math.min(1, Math.max(0, r + 0.6 - Math.hypot(i + 0.5 - x, j + 0.5 - y)))); }
+    }
+  }
   /** Eases fog and mire toward the current state and hands them to the ground shader. */
   private sight(dt: number) {
     const { world: w, fogA, px } = this, { w: mw, h: mh } = w.map, ts = w.teams[this.view.me], k = Math.min(1, dt * 7), g = Math.min(1, dt * 1.6);
-    for (let i = 0; i < fogA.length; i++) { fogA[i] += ((ts.visible[i] ? 0 : ts.explored[i] ? 0.44 : 0.8) - fogA[i]) * k; for (const t of [0, 1]) this.mireA[t][i] += (w.mire[t][i] - this.mireA[t][i]) * g; }
-    const alt = this.alt((1 - this.view.me) as Team), me = this.view.me, [m0, m1] = this.mireA;
+    for (let i = 0; i < fogA.length; i++) { fogA[i] += ((ts.visible[i] ? 0 : ts.explored[i] ? 0.44 : 0.8) - fogA[i]) * k; for (const t of [0, 1]) this.mireA[t][i] += (Math.max(w.mire[t][i], this.claims[t][i]) - this.mireA[t][i]) * g; }
+    if ((this.claimT -= dt) <= 0) { this.claimT = 0.4; this.stake(); }
+    const me = this.view.me, m0 = this.mireA[me], m1 = this.mireA[1 - me];
     for (let y = -RIM, i = 0; y < mh + RIM; y++) for (let x = -RIM; x < mw + RIM; x++, i += 4) {
       const cx = x < 0 ? 0 : x >= mw ? mw - 1 : x, cy = y < 0 ? 0 : y >= mh ? mh - 1 : y, out = Math.max(Math.abs(x - cx), Math.abs(y - cy)), q = cy * mw + cx;
       const l = cx ? -1 : 0, r = cx < mw - 1 ? 1 : 0, u = cy ? -mw : 0, d = cy < mh - 1 ? mw : 0;
       const f = (fogA[q] * 4 + (fogA[q + l] + fogA[q + r] + fogA[q + u] + fogA[q + d]) * 2 + fogA[q + u + l] + fogA[q + u + r] + fogA[q + d + l] + fogA[q + d + r]) / 16, far = Math.min(1, Math.max(0, out - 1) / (RIM - 4));
-      px[i] = (f + (1 - f) * far) * 255; const a = out ? 0 : m0[q] * 255, b = out ? 0 : m1[q] * 255; if (alt) { px[i + 1] = me ? b : a; px[i + 2] = me ? a : b; } else { px[i + 1] = Math.max(a, b); px[i + 2] = 0; }
+      px[i] = (f + (1 - f) * far) * 255; const a = out ? 0 : m0[q] * 255, b = out ? 0 : m1[q] * 255; px[i + 1] = a; px[i + 2] = b;
     }
     this.state.needsUpdate = true;
   }

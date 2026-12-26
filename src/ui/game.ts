@@ -9,6 +9,7 @@ import { FOE, FRIEND, GOLD, ORE, Renderer } from '../render/renderer.ts';
 import type { ViewState } from '../render/renderer.ts';
 import { icon } from '../render/stage.ts';
 import { ambience, play, suspend } from './audio.ts';
+import { shakeButton } from './menu.ts';
 import { fullScreen } from './screen.ts';
 import { el, glyph, press, store } from './dom.ts';
 import { attachInput } from './input.ts';
@@ -325,7 +326,7 @@ export class Game {
     u.pad = el('div', { class: 'pad' }, u.acts, u.army);
     u.pause = el('div', { class: 'veil', hidden: true }, el('div', { class: 'panel' }, el('h2', {}, 'Paused'),
       el('button', { class: 'primary', type: 'button', onclick: () => this.setPaused(false) }, 'Resume'),
-      ...fullScreen(), el('button', { type: 'button', onclick: () => this.onExit(null) }, 'Leave match')));
+      ...fullScreen(), shakeButton(), el('button', { type: 'button', onclick: () => this.onExit(null) }, 'Leave match')));
     const mini = this.mini, jump = (e: PointerEvent) => { const b = mini.getBoundingClientRect(); this.look(((e.clientX - b.left) / b.width) * this.world.map.w, ((e.clientY - b.top) / b.height) * this.world.map.h); this.panned += 99; };
     mini.addEventListener('pointerdown', e => { e.preventDefault(); mini.setPointerCapture(e.pointerId); jump(e); });
     mini.addEventListener('pointermove', e => { if (e.buttons) jump(e); });

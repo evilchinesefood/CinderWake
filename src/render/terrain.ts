@@ -2,6 +2,7 @@
 // living mire, fog and light are added on top every frame.
 import * as THREE from 'three';
 import type { MapData } from '../sim/map.ts';
+import type { Biome } from './biome.ts';
 import { PARS, shared } from './surface.ts';
 
 /** Ground drawn past the playable area, in tiles, so any spot on the map can be centered. */
@@ -52,7 +53,7 @@ ${CRACK.replace('WRAP', 'p=mod(p,8.);')}
 void main(){gl_FragColor=vec4(tf(6.),tf(16.),clamp(crack(u*8.)*3.,0.,1.),vn(u*64.,64.));}`, {}, true);
 
 export interface Terrain { mesh: THREE.Mesh; height: (x: number, z: number) => number; show(z0: number, z1: number, lite: boolean): void; repaint(): void; dispose(): void }
-export function makeTerrain(gl: THREE.WebGLRenderer, map: MapData): Terrain {
+export function makeTerrain(gl: THREE.WebGLRenderer, map: MapData, bio: Biome): Terrain {
   const { w, h } = map, W = w + RIM * 2, H = h + RIM * 2, height = heights(map);
   const nx = Math.round(W / STEP) + 1, nz = Math.round(H / STEP) + 1, ys = new Float32Array(nx * nz);
   for (let j = 0, i = 0; j < nz; j++) for (let k = 0; k < nx; k++) ys[i++] = height(k * STEP - RIM, j * STEP - RIM);
@@ -76,28 +77,53 @@ export function makeTerrain(gl: THREE.WebGLRenderer, map: MapData): Terrain {
   for (let j = 0, i = 0; j < nz - 1; j++) for (let k = 0; k < nx - 1; k++) { const a = j * nx + k; idx[i++] = a; idx[i++] = a + nx; idx[i++] = a + 1; idx[i++] = a + 1; idx[i++] = a + nx; idx[i++] = a + nx + 1; }
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); geo.setAttribute('aLit', new THREE.BufferAttribute(lit, 2)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
 
+  const v3 = (a: number[]) => new THREE.Vector3(a[0], a[1], a[2]);
   // Base sites stay calm, so units and buildings are easy to read where you spend the most time.
   const calm = map.starts.map(([x, y]) => new THREE.Vector3(x, y, 9));
   const bake = () => paint(gl, 2048, Math.round((2048 * H) / W / 4) * 4, `${NOISE}${CRACK.replace('WRAP', '')}
-uniform vec2 size;uniform vec3 calm[2];
+uniform vec2 size;uniform vec3 calm[2],lo,hi,dr;uniform float kind;
 void main(){vec2 p=vec2(u.x,1.-u.y)*size-${RIM}.;p=vec2(p.x,p.y);
 float big=fbm(vec3(p*.22,1.)),mid=fbm(vec3(p*1.1,4.)),fine=fbm(vec3(p*6.,9.));
-vec3 c=mix(vec3(.026,.029,.036),vec3(.07,.071,.08),smoothstep(.25,.75,big*.45+mid*.6));c=mix(c,c*vec3(1.75,1.3,.95)+vec3(.012,.006,.0),smoothstep(.4,.7,fbm(vec3(p*.12+9.,2.))+(mid-.5)*.25)*.55);
+vec3 c=mix(lo,hi,smoothstep(.25,.75,big*.45+mid*.6));c=mix(c,dr*(.6+mid*.8),smoothstep(.4,.7,fbm(vec3(p*.12+9.,2.))+(mid-.5)*.25)*.6);
+// Wind has combed the dry ground into low ripples.
+if(kind>.5&&kind<1.5)c*=1.+.13*sin(p.y*3.4+p.x*.9+fbm(vec3(p*.35,3.))*9.)*smoothstep(.35,.6,big);
 c*=mix(.7,1.25,fine);
 float ck=crack(p*.62+fbm(vec3(p*.9,2.))*.9),zone=smoothstep(.55,.68,fbm(vec3(p*.2+3.,6.)));
 for(int i=0;i<2;i++)zone*=smoothstep(calm[i].z*.75,calm[i].z*1.25,length(p-calm[i].xy));
 c*=mix(1.,.5,(1.-smoothstep(0.,.09,ck))*(.2+.65*zone));
-gl_FragColor=vec4(sqrt(c),clamp(ck*4.+(1.-zone)*.5,0.,1.));}`, { size: { value: new THREE.Vector2(W, H) }, calm: { value: calm } });
+float a=clamp(ck*4.+(1.-zone)*.5,0.,1.);
+// On wet ground the last channel holds how deep the standing water is.
+if(kind>1.5){a=fbm(vec3(p*.17+21.,7.))*.8+big*.25+(mid-.5)*.12;for(int i=0;i<2;i++)a-=.16*(1.-smoothstep(calm[i].z*.35,calm[i].z*.95,length(p-calm[i].xy)));c=mix(c,c*vec3(.5,.52,.5),smoothstep(.46,.56,a));}
+gl_FragColor=vec4(sqrt(c),clamp(a,0.,1.));}`, { size: { value: new THREE.Vector2(W, H) }, calm: { value: calm }, lo: { value: v3(bio.lo) }, hi: { value: v3(bio.hi) }, dr: { value: v3(bio.drift) }, kind: { value: bio.kind } });
   const uBase = { value: null as THREE.Texture | null }; let rt = bake(); uBase.value = rt.texture;
 
   const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
   mat.onBeforeCompile = s => {
-    Object.assign(s.uniforms, shared, { uBase });
+    Object.assign(s.uniforms, shared, { uBase, uRock: { value: v3(bio.rock) } });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aLit;varying vec2 vLit;varying vec3 vW,vN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=position;vN=normal;vLit=aLit;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform sampler2D uBase;varying vec2 vLit;varying vec3 vW,vN;\n${PARS}\nfloat gM;vec3 gE;`)
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform sampler2D uBase;uniform vec3 uRock;uniform vec2 uStyle;varying vec2 vLit;varying vec3 vW,vN;\n#define KIND ${bio.kind}\n${PARS}\nfloat gM,gR;vec3 gE;
+float hs(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5);}
+// Ground a base has claimed: riveted plating, or slabs of carved stone.
+void claim(vec2 ch,float style,vec4 n1,vec4 n2,inout vec3 c){
+  if(style<1.5||vN.y<.9)return;
+  if(style<2.5){
+    vec2 g=vW.xz,cell=floor(g);float big=step(.55,hs(cell+3.));if(big<.5){g*=2.;cell=floor(g);}
+    float k=big>.5?1.:2.,on=step(.3+.4*hs(cell),dot(texture2D(uState,((cell+.5)/k+uMap.xy)*uMap.zw).gb,ch));if(on<.5)return;
+    vec2 f=abs(fract(g)-.5);float m=max(f.x,f.y),w=.022*k,rv=length(f-.4)*(1./k);
+    vec3 p=vec3(.105,.108,.115)*(.62+.5*hs(cell+9.))*(.7+.6*n2.r);p=mix(p,vec3(.15,.07,.032),smoothstep(.5,.68,n1.g*.6+n2.g*.5)*.7);
+    p*=1.-.8*smoothstep(.5-w*1.6,.5-w*.4,m);p+=.05*smoothstep(.5-w*3.4,.5-w*2.2,m)*step(m,.5-w*1.5);p=mix(p,vec3(.2,.2,.21),smoothstep(.03,.018,rv)*.7);
+    c=p;gR=.5;gE*=.0;
+  }else{
+    vec2 g=vW.xz*.92,r=vec2(1.,1.732),h=r*.5,a=mod(g,r)-h,b=mod(g-h,r)-h,q=dot(a,a)<dot(b,b)?a:b,cell=g-q;
+    float on=step(.3+.4*hs(floor(cell*4.+.5)),dot(texture2D(uState,(cell/.92+uMap.xy)*uMap.zw).gb,ch));if(on<.5)return;
+    vec2 d=abs(q);float e=.5-max(dot(d,vec2(.5,.866)),d.x),tone=hs(floor(cell*4.+.5)+5.);
+    vec3 p=mix(vec3(.05,.045,.078),vec3(.105,.095,.15),tone)*(.7+.6*n2.r);p*=.3+.7*smoothstep(.01,.035,e);p+=vec3(.035,.032,.05)*smoothstep(.035,.05,e)*smoothstep(.085,.06,e);
+    float ring=tone>.62?smoothstep(.016,.004,abs(length(q)-.25)):0.;c=p;gR=.45;gE=vec3(.24,.15,.95)*ring*(.35+.3*sin(uTime*1.1-length(cell)*.8));
+  }
+}`)
       .replace('#include <color_fragment>', `
 vec2 uvb=(vW.xz+uMap.xy)*uMap.zw;vec4 b=texture2D(uBase,vec2(uvb.x,1.-uvb.y));vec3 c=b.rgb*b.rgb;
-vec4 n1=texture2D(uNoise,vW.xz*.31),n2=texture2D(uNoise,vW.xz*1.13+.4);
+gR=-1.;gE=vec3(0.);vec4 n1=texture2D(uNoise,vW.xz*.31),n2=texture2D(uNoise,vW.xz*1.13+.4);
 // Hairline fractures and loose grit keep the floor sharp when the camera is close.
 #ifndef LITE
 float hair=(1.-smoothstep(.0,.085,texture2D(uNoise,vW.xz*.19+(n1.rg-.5)*.05).b))*smoothstep(.42,.56,n1.r),grit=smoothstep(.7,.86,texture2D(uNoise,vW.xz*.37).a)*smoothstep(.4,.55,n1.g);
@@ -105,28 +131,39 @@ c*=mix(.72,1.3,n2.r)*mix(.8,1.2,n2.g)*(1.-.62*hair);c=mix(c,c*1.7+.012,grit*.7);
 #endif
 float cliff=1.-smoothstep(.66,.93,vN.y);
 if(cliff>.01){float strata=texture2D(uNoise,vec2((vW.x+vW.z)*.09,vW.y*.75)).r*.65+texture2D(uNoise,vec2((vW.x-vW.z)*.4,vW.y*1.6)).g*.35;
-c=mix(c,vec3(.094,.1,.122)*mix(.5,1.6,smoothstep(.28,.7,strata))*mix(.75,1.25,n2.g),cliff);}
+c=mix(c,uRock*mix(.5,1.6,smoothstep(.28,.7,strata))*mix(.75,1.25,n2.g),cliff);}
 // High ground is paler, so walls read as walls even from straight above.
-c=mix(c,c*1.5+vec3(.012,.014,.018),smoothstep(.5,1.,vW.y)*(1.-cliff));
+c=mix(c,c*1.4+uRock*.16,smoothstep(.5,1.,vW.y)*(1.-cliff));
+#if KIND==0
 float ck=b.a*.25+(n2.g-.5)*.012;
 gE=vec3(1.,.102,.013)*(1.-smoothstep(.0,.034,ck))*(1.-cliff)*(1.6+.9*sin(uTime*.7+n1.r*22.))*(.55+n2.r);
 gE+=vec3(1.,.1,.01)*.05*(1.-smoothstep(.0,.13,ck))*(1.-cliff);
-vec3 st=texture2D(uState,uvb).rgb;float edge=(n1.r-.5)*.9+(n2.r-.5)*.35;
+#elif KIND==1
+float dry=(1.-smoothstep(.0,.05,b.a*.25+(n2.g-.5)*.014))*(1.-cliff);c*=1.-dry*.72;
+#else
+// Black water: dark, glassy, with slow light sliding over it and a rusty tide line.
+float pool=smoothstep(.555,.59,b.a+(n2.g-.5)*.03)*(1.-cliff)*step(vW.y,.4),tide=smoothstep(.5,.555,b.a+(n1.g-.5)*.05)*(1.-pool)*(1.-cliff);
+c=mix(c,vec3(.085,.038,.016),tide*.55);c=mix(c,vec3(.005,.011,.012),pool*.92);
+float wv=texture2D(uNoise,vW.xz*.16+vec2(uTime*.012,uTime*.007)).r,wx=texture2D(uNoise,vW.zx*.43-vec2(uTime*.016,0.)).g;
+gE=pool*(vec3(.018,.034,.036)+vec3(.05,.085,.09)*smoothstep(.45,.85,wv*.6+wx*.45));if(pool>.5)gR=.3;
+#endif
+vec3 st=texture2D(uState,uvb).rgb;claim(vec2(1.,0.),uStyle.x,n1,n2,c);claim(vec2(0.,1.),uStyle.y,n1,n2,c);
+st.gb*=step(uStyle,vec2(1.5));float edge=(n1.r-.5)*.9+(n2.r-.5)*.35;
 float m0=smoothstep(.42,.62,st.g+edge*step(.01,st.g)),m1=smoothstep(.42,.62,st.b+edge*step(.01,st.b));gM=max(m0,m1)*(1.-cliff*.6);
 if(gM>.01){vec4 v=texture2D(uNoise,vW.xz*.2+(n1.rg-.5)*.07);float vein=(1.-smoothstep(.0,.05+.2*n2.r,v.b))*smoothstep(.36,.6,n1.r+n2.g*.18),beat=.6+.4*sin(uTime*1.5-length(vW.xz)*.5+v.r*8.);
 // Two turned copies of the noise, so its grid never lines up into stripes.
 float a1=texture2D(uNoise,mat2(.8,.6,-.6,.8)*vW.xz*.083).r,a2=texture2D(uNoise,mat2(.47,-.88,.88,.47)*vW.xz*.23).g;
 vec3 mire=mix(vec3(.012,.021,.0105),vec3(.05,.075,.028),smoothstep(.3,.7,a1*.4+a2*.35+n2.g*.25));mire*=mix(.55,1.,smoothstep(0.,.5,v.b));mire=mix(mire,vec3(.11,.14,.05),vein*.55);
-vec3 lum=vec3(.1,.2,.03);if(m1>m0){mire=mire.brg*vec3(.7,1.15,1.);lum=vec3(.02,.17,.15);}
+vec3 lum=vec3(.1,.2,.03);if((m1>m0?uStyle.y:uStyle.x)>.5){mire=mire.brg*vec3(.7,1.15,1.);lum=vec3(.02,.17,.15);}
 c=mix(c,mire,gM);gE=mix(gE,lum*vein*beat*.55,gM);float lip=gM*(1.-gM)*4.;c*=1.-lip*.45;}
 diffuseColor.rgb=c;`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=mix(mix(1.,.62,n2.g),.42+n2.r*.3,gM);')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=gR>0.?gR:mix(mix(1.,.62,n2.g),.42+n2.r*.3,gM);')
       .replace('#include <normal_fragment_maps>', `
 #ifndef LITE
-{vec2 e=vec2(.0045,0.);vec4 a=texture2D(uNoise,vW.xz*1.13+.4+e),d=texture2D(uNoise,vW.xz*1.13+.4+e.yx);vec2 r=vec2(dot(a.rg-n2.rg,vec2(1.)),dot(d.rg-n2.rg,vec2(1.)));normal=normalize(normal-(viewMatrix*vec4(r.x,0.,r.y,0.)).xyz*mix(2.6,3.6,gM));}
+{vec2 e=vec2(.0045,0.);vec4 a=texture2D(uNoise,vW.xz*1.13+.4+e),d=texture2D(uNoise,vW.xz*1.13+.4+e.yx);vec2 r=vec2(dot(a.rg-n2.rg,vec2(1.)),dot(d.rg-n2.rg,vec2(1.)));normal=normalize(normal-(viewMatrix*vec4(r.x,0.,r.y,0.)).xyz*mix(2.6,3.6,gM)*(gR>0.&&gR<.35?.25:1.));}
 #endif`)
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=gE+diffuseColor.rgb*flashes(vW,vN);')
-      .replace('#include <opaque_fragment>', 'outgoingLight=(outgoingLight-totalEmissiveRadiance)*mix(.34,1.,vLit.x)*vLit.y+totalEmissiveRadiance;outgoingLight=veil(outgoingLight,vW);\n#include <opaque_fragment>');
+      .replace('#include <opaque_fragment>', 'float sky=1.;\n#ifndef LITE\n// Slow cloud shadows wander over the ground.\nsky=mix(.62,1.12,smoothstep(.4,.6,texture2D(uNoise,vW.xz*.017+vec2(uTime*.0032,uTime*.0013)).r));\n#endif\noutgoingLight=(outgoingLight-totalEmissiveRadiance)*mix(.34,1.,vLit.x)*vLit.y*sky+totalEmissiveRadiance;outgoingLight=veil(outgoingLight,vW);\n#include <opaque_fragment>');
   };
   const mesh = new THREE.Mesh(geo, mat); mesh.receiveShadow = true; mesh.frustumCulled = false;
   /** Draws only the rows on screen, and skips the finest detail on weaker phones. */

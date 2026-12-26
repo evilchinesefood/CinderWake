@@ -19,6 +19,8 @@ async function phone(name, device, faction, part) {
   const g = f => page.evaluate(f);
   await page.goto('http://localhost:4179/?debug'); await page.waitForTimeout(500);
   if (part === 1) {
+    await page.waitForSelector('.menu canvas.field'); check('home screen shows the live scene', true);
+    const shake = page.getByRole('button', { name: /^Shake/ }), first = await shake.innerText(); await shake.tap(); const flipped = await shake.innerText(); await shake.tap(); check('shake turns off and on', first === 'Shake on' && flipped === 'Shake off' && (await shake.innerText()) === 'Shake on');
     await shot('home');
     const full = () => g(() => !!document.fullscreenElement);
     await page.getByRole('button', { name: 'Full screen', exact: true }).tap(); await page.waitForTimeout(300); const went = await full();

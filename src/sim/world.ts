@@ -294,7 +294,7 @@ export class World {
     // Slots spiral out from the target. Tanky units take the inner slots, so they lead.
     let biggest = 0;
     for (const u of us) biggest = Math.max(biggest, u.def.radius);
-    const step = biggest * 2 + 0.15, slots: [number, number][] = [];
+    const step = biggest * 2.2 + 0.2, slots: [number, number][] = [];
     for (let r = 0; slots.length < us.length && r < 40; r++)
       for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++)
         if (Math.max(Math.abs(i), Math.abs(j)) === r) slots.push([i * step, j * step]);
@@ -515,7 +515,7 @@ export class World {
       const air = isAir(a);
       for (const b of this.near(a.x, a.y, a.def.radius + 0.8)) {
         if (b.id <= a.id || b.dead || isAir(b) !== air || b.order.t === 'gather') continue;
-        const min = (a.def.radius + b.def.radius) * 0.95;
+        const min = (a.def.radius + b.def.radius) * 1.12;
         let dx = b.x - a.x, dy = b.y - a.y, d = Math.sqrt(dx * dx + dy * dy);
         if (d >= min) continue;
         if (d < 0.01) { dx = (a.id % 3) - 1 || 0.5; dy = (b.id % 3) - 1 || 0.5; d = Math.sqrt(dx * dx + dy * dy); }

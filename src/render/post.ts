@@ -1,6 +1,7 @@
 // The scene is drawn in high range, then bright spots bleed into a cheap blur and the result is
 // toned like film. Tuned for phones: a handful of small passes with few samples.
 import * as THREE from 'three';
+import { shared } from './surface.ts';
 
 const VERT = 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}';
 const pass = (frag: string, uniforms: Record<string, THREE.IUniform>, blending: THREE.Blending = THREE.NoBlending) => new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: `varying vec2 u;\n${frag}`, depthTest: false, depthWrite: false, blending });
@@ -14,12 +15,15 @@ vec3 s(vec2 o){vec3 c=min(texture2D(t,u+o*px).rgb,vec3(24.));if(first>.5){float 
 void main(){gl_FragColor=vec4(s(vec2(0.))*.25+(s(vec2(-1.,-1.))+s(vec2(1.,-1.))+s(vec2(-1.,1.))+s(vec2(1.,1.)))*.125+(s(vec2(-2.,0.))+s(vec2(2.,0.))+s(vec2(0.,-2.))+s(vec2(0.,2.)))*.0625,1.);}`, { t: { value: null }, px: { value: new THREE.Vector2() }, first: { value: 0 } });
   private up = pass(`uniform sampler2D t;uniform vec2 px;uniform float k;vec3 s(float x,float y){return texture2D(t,u+vec2(x,y)*px).rgb;}
 void main(){gl_FragColor=vec4((s(0.,0.)*4.+(s(-1.,0.)+s(1.,0.)+s(0.,-1.)+s(0.,1.))*2.+s(-1.,-1.)+s(1.,-1.)+s(-1.,1.)+s(1.,1.))/16.*k,1.);}`, { t: { value: null }, px: { value: new THREE.Vector2() }, k: { value: 1 } }, THREE.CustomBlending);
-  private mix = pass(`uniform sampler2D t,b;uniform float k,time;
+  /** Color balance, and how strongly the air shimmers over fire. */ grade = new THREE.Vector3(1, 1, 1); heat = 0;
+  private mix = pass(`uniform sampler2D t,b,n;uniform float k,time,heat;uniform vec3 grade;
 float h(vec2 p){return fract(sin(dot(p,vec2(12.99,78.23)))*43758.5);}
-void main(){vec3 c=texture2D(t,u).rgb;c+=texture2D(b,u).rgb*k;vec2 v=u-.5;c*=1.-dot(v,v)*.62;gl_FragColor=vec4(c,1.);
+void main(){vec2 p=u;
+if(heat>0.){vec3 g=texture2D(b,u-vec2(0.,.02)).rgb;float m=smoothstep(.02,.3,g.r-g.b*1.4)*heat;if(m>.01)p+=(texture2D(n,u*vec2(9.,5.)-vec2(0.,time*.35)).rg-.5)*vec2(.0055,.0035)*m;}
+vec3 c=texture2D(t,p).rgb;c+=texture2D(b,u).rgb*k;c*=grade;vec2 v=u-.5;c*=1.-dot(v,v)*.62;gl_FragColor=vec4(c,1.);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
-gl_FragColor.rgb+=(h(gl_FragCoord.xy+fract(time)*61.)-.5)*.02;}`, { t: { value: null }, b: { value: null }, k: { value: 0 }, time: { value: 0 } });
+gl_FragColor.rgb+=(h(gl_FragCoord.xy+fract(time)*61.)-.5)*.02;}`, { t: { value: null }, b: { value: null }, k: { value: 0 }, time: { value: 0 }, n: shared.uNoise, heat: { value: 0 }, grade: { value: this.grade } });
   constructor(gl: THREE.WebGLRenderer) {
     this.gl = gl; this.quad.frustumCulled = false; this.scene.add(this.quad);
     Object.assign(this.up, { blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation });
@@ -39,7 +43,7 @@ gl_FragColor.rgb+=(h(gl_FragCoord.xy+fract(time)*61.)-.5)*.02;}`, { t: { value: 
       mips.forEach((m, i) => { d.t.value = from.texture; d.px.value.set(1 / from.width, 1 / from.height); d.first.value = i ? 0 : 1; this.run(this.down, m); from = m; });
       for (let i = mips.length - 1; i > 0; i--) { p.t.value = mips[i].texture; p.px.value.set(1 / mips[i].width, 1 / mips[i].height); p.k.value = 0.85; this.run(this.up, mips[i - 1]); }
     }
-    const u = this.mix.uniforms; u.t.value = main.texture; u.b.value = this.bloom ? mips[0].texture : main.texture; u.k.value = this.bloom ? 0.3 : 0; u.time.value = time; this.run(this.mix, null);
+    const u = this.mix.uniforms; u.t.value = main.texture; u.b.value = this.bloom ? mips[0].texture : main.texture; u.k.value = this.bloom ? 0.3 : 0; u.time.value = time; u.heat.value = this.bloom ? this.heat : 0; this.run(this.mix, null);
   }
   private free() { this.main?.dispose(); this.main = null; for (const m of this.mips.splice(0)) m.dispose(); }
 }

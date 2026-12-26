@@ -1,6 +1,7 @@
 // Shots, fire, smoke, light and ground marks. Purely cosmetic, so it may use real randomness.
 import * as THREE from 'three';
 import type { FactionId } from '../sim/data.ts';
+import type { Biome } from './biome.ts';
 import { FIRE } from './palette.ts';
 import { LIGHTS, PARS, shared } from './surface.ts';
 
@@ -65,8 +66,10 @@ else if(vP.z<1.5){y=abs(q.y*4.+sin(q.x*vP.w*5.-uTime*40.)*.8*sin(q.x*3.14));s=1.
 else{float h=k*1.35;s=smoothstep(h-.3,h,q.x)*smoothstep(h+.04,h,q.x);y=abs(q.y*4.+sin(q.x*vP.w*7.)*.5);}
 float core=smoothstep(1.1,.5,y),halo=pow(max(0.,1.-y/4.),2.)*.3;vec3 c=mix(vC.rgb,vec3(dot(vC.rgb,vec3(.6))),core*.45)*core+vC.rgb*halo;gl_FragColor=vec4(c*s*vC.a,0.);}`, 2);
   height: (x: number, z: number) => number = () => 0;
-  /** Weather: how thick the drifting embers are. */
-  private drift = 0;
+  /** Weather: embers, dust or drizzle, and low mist, set by the map. */
+  air: Biome['air'] | null = null; mist: Biome['mist'] | null = null; private drift = 0; private clock = 0;
+  /** How hard the ground just shook, 0 to 1. The renderer turns it into camera motion. */
+  jolt: (x: number, z: number, k: number) => void = () => {};
 
   constructor(scene: THREE.Scene) { scene.add(this.marks.mesh, this.lines.mesh, this.cards.mesh); }
   dispose() { for (const c of [this.marks, this.cards, this.lines]) { c.mesh.removeFromParent(); c.dispose(); } }
@@ -101,7 +104,10 @@ float core=smoothstep(1.1,.5,y),halo=pow(max(0.,1.-y/4.),2.)*.3;vec3 c=mix(vC.rg
     for (let i = 0; i < n; i++) this.bit(x + rnd(-r, r) * 0.4, y, z + rnd(-r, r) * 0.4, r * 1.6, 1.2, r * 0.45, r * 0.85, 0.42, i % 2 ? hot : body, 1.7, 0.85, 1, 1, 0, 3);
     for (let i = 0; i < n; i++) this.bit(x + rnd(-r, r) * 0.5, y, z + rnd(-r, r) * 0.5, r * 0.8, 1.1, r * 0.4, r * 1.2, 1.3 * big, dust, 1, 0.6, 0, 1, -0.2, 1.6);
     for (let i = 0; i < n * 1.6; i++) this.bit(x, y, z, r * 4, 4.5, 0.075, 0.02, 0.7, hot, 4, 1, 1, 2, 9, 0.6);
-    this.scar(x, z, r * 1.25); this.pings.push({ x, z, r: r * 1.6, c: lin(body), t: 0, life: 0.35 });
+    this.scar(x, z, r * 1.25); this.pings.push({ x, z, r: r * 1.6, c: lin(body), t: 0, life: 0.35 }); this.jolt(x, z, Math.min(1, 0.22 * r * big));
+    // A skirt of dust races outward along the ground, and clods jump out of the middle.
+    for (let i = 0; i < 12 * big; i++) { const h = (i / (12 * big)) * 6.283, v = r * rnd(2.2, 3.2); if (this.bits.length < 700) { const c = lin(dust); this.bits.push({ x: x + Math.cos(h) * r * 0.4, y: 0.15, z: z + Math.sin(h) * r * 0.4, vx: Math.cos(h) * v, vy: 0.25, vz: Math.sin(h) * v, r0: r * 0.22, r1: r * 0.75, spin: rnd(-1, 1), rot: h, t: 0, life: rnd(0.7, 1.1), r: c.r * 1.5, g: c.g * 1.5, b: c.b * 1.5, a: 0.5, add: 0, tex: 1, grav: 0, drag: 3.2 }); } }
+    for (let i = 0; i < 7 * big; i++) this.bit(x, 0.2, z, r * 2, 5.5, 0.11, 0.09, 0.9, '#17151a', 1, 1, 0, 2, 11, 0.4);
   }
   death(x: number, y: number, z: number, size: number, f: FactionId, building: boolean) {
     if (building) { this.blast(x, z, size * 0.9, f, 2.2); for (let i = 0; i < 16; i++) this.bit(x + rnd(-size, size), 0.5, z + rnd(-size, size), 0.3, 1.1, 0.7, 1.7, 3.2, '#1b1a1c', 1, 0.7, 0, 1, -0.25, 0.9); return; }
@@ -122,8 +128,16 @@ float core=smoothstep(1.1,.5,y),halo=pow(max(0.,1.-y/4.),2.)*.3;vec3 c=mix(vC.rg
       const k = Math.exp(-b.drag * dt); b.vx *= k; b.vz *= k; if (b.grav <= 0) b.vy *= k; b.vy -= b.grav * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; b.rot += b.spin * dt;
       if (b.y < 0.04) { b.y = 0.04; b.vy *= -0.35; }
     }
-    this.drift += dt * 9;
-    while (this.drift > 1) { this.drift--; const x = rnd(view[0], view[2]), z = rnd(view[1], view[3]); if (this.bits.length < 420) this.bits.push({ x, y: rnd(0.1, 1.5), z, vx: rnd(0.15, 0.5), vy: rnd(0.1, 0.4), vz: rnd(-0.1, 0.15), r0: rnd(0.025, 0.05), r1: 0.02, spin: 0, rot: 0, t: 0, life: rnd(3, 6), r: 2.4, g: 0.6, b: 0.14, a: 0.75, add: 1, tex: 2, grav: 0, drag: 0 }); }
+    this.clock += dt; if (!this.air) return; this.drift += dt * this.air.rate;
+    while (this.drift > 1) { this.drift--; const x = rnd(view[0], view[2]), z = rnd(view[1], view[3]); const { color, k, add, size, wind } = this.air, c = lin(color), s = rnd(0.6, 1.4); if (this.bits.length < 420) this.bits.push({ x, y: wind[1] < 0 ? rnd(1.5, 4) : rnd(0.1, 1.6), z, vx: wind[0] * s, vy: wind[1] * rnd(0.6, 1.3), vz: wind[2] * s + rnd(-0.1, 0.1), r0: rnd(0.025, 0.05) * size, r1: 0.02 * size, spin: 0, rot: 0, t: 0, life: rnd(3, 6), r: c.r * k, g: c.g * k, b: c.b * k, a: 0.75, add, tex: 2, grav: 0, drag: 0 }); }
+  }
+  /** Low mist. Each bank keeps its place in the world and wraps around as the view moves. */
+  haze(x: number, z: number, span: number) {
+    if (!this.mist) return; const [color, a] = this.mist, c = lin(color), W = span * 2.6, H = span * 1.9;
+    for (let i = 0; i < 11; i++) {
+      const wx = i * 7.31 + this.clock * (0.12 + (i % 3) * 0.06), wz = i * 11.7 + this.clock * 0.03, px = x + ((((wx - x) % W) + W) % W) - W / 2, pz = z + ((((wz - z) % H) + H) % H) - H / 2;
+      const edge = Math.min(1, (W / 2 - Math.abs(px - x)) / 4, (H / 2 - Math.abs(pz - z)) / 4); if (edge > 0) this.card(px, 0.1, pz, 4.4 + (i % 4) * 0.8, c, 1, a * edge, 0, 1, i + this.clock * 0.012);
+    }
   }
   /** Queues everything alive this frame. Call after the renderer has added its own marks. */
   draw() {

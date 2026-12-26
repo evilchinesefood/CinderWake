@@ -64,7 +64,7 @@ export const HITS_AIR: Role[] = ['ranged', 'flyer'];
 export const TRAITS = {
   digInDelay: 1.5, digInReduce: 0.25, repairPerSec: 9, repairRange: 14,
   mireSpeed: 1.2, mireHeal: 1.6, mireCore: 9, mireOther: 6, mireGrow: 0.4,
-  resoRange: 3.5, resoMax: 4, resoDamage: 0.05, resoReduce: 0.04,
+  resoRange: 4.1, resoMax: 4, resoDamage: 0.05, resoReduce: 0.04,
 };
 export const UPGRADE = {
   id: '@upgrade', levels: [
