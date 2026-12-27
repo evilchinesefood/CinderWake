@@ -2,3 +2,11 @@ node_modules
 dist
 dist-single
 *.log
+.DS_Store
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+.npmrc

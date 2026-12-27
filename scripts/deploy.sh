@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
-# Builds the game and puts it on dev.jdayers.com/cinderwake/. Run it on a computer whose SSH key the server knows.
+# Set CINDERWAKE_TARGET or git config --local cinderwake.target to user@host:/path/to/game/.
+# Set CINDERWAKE_URL to the matching public page when deploying elsewhere.
 # Usage: scripts/deploy.sh          build, test and upload
 #        scripts/deploy.sh --check  build, test and only list what would be uploaded
 set -euo pipefail
 cd "$(dirname "$0")/.."
-target=${CINDERWAKE_TARGET:-johnayers@johndayers.com:/home/johnayers/dev.jdayers.com/cinderwake/}
+target=${CINDERWAKE_TARGET:-$(git config --local --get cinderwake.target 2>/dev/null || true)}
+if [[ -z "$target" || "$target" == -* ]]; then
+  echo 'Set CINDERWAKE_TARGET to your rsync destination (user@host:/path/to/game/).' >&2
+  exit 1
+fi
 page=${CINDERWAKE_URL:-https://dev.jdayers.com/cinderwake/}
 dry=(); [ "${1:-}" = "--check" ] && dry=(-n -v)
 

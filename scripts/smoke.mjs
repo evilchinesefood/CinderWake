@@ -145,7 +145,10 @@ async function phone(name, device, faction, part) {
   await page.getByRole('button', { name: 'Build', exact: true }).tap(); await page.locator('.card').nth(3).tap(); await page.waitForTimeout(100); await page.getByRole('button', { name: 'Build here' }).tap();
   await g(() => { for (let i = 0; i < 20 * 35; i++) game.tick(); });
   check('all three production buildings finish', await g(() => ['core', 'hall', 'forge'].every(r => game.world.has(0, r))));
-  await page.waitForFunction(() => game.r.decor[0].pieces.length > 0, null, { timeout: 8000 }).catch(() => {}); const around = await g(() => game.r.decor[0].pieces.map(p => p.name)); check('lamps and pipes gather around a growing base', around.includes('post') && around.includes('duct'), [...new Set(around)].join());
+  // The first lamp is already there before the renderer catches up with the new buildings.
+  await page.waitForFunction(() => game.r.decor[0].pieces.some(p => p.name === 'duct'), null, { timeout: 8000 }).catch(() => {});
+  const around = await g(() => game.r.decor[0].pieces.map(p => p.name));
+  check('lamps and pipes gather around a growing base', around.includes('post') && around.includes('duct'), [...new Set(around)].join());
   // The clock is only borrowed for one reading, so the match itself never notices.
   const light = await g(() => { const r = game.r, w = game.world, now = w.tick, at = m => { w.tick = m * 1200; r.dusk(); return r.s.sun.intensity; }, seen = [0, 3, 8].map(at); w.tick = now; r.dusk(); return seen; }); check('it gets darker as the match goes on', light[0] > light[1] && light[1] > light[2] && light[2] < light[0] * 0.6, light.map(v => v.toFixed(1)).join(' > '));
   await page.locator('.tab', { hasText: 'Train' }).tap();
