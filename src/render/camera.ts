@@ -56,8 +56,8 @@ export class Camera {
     return [this.vw / 2 + (x - this.x) * k, this.vh / 2 - (h * C - dz * S) * k];
   }
   /** Map rectangle that holds everything on screen. */
-  bounds(pad: number): [number, number, number, number] {
-    const [x0, y0] = this.toWorld(0, 0), [x1] = this.toWorld(this.vw, 0), [, y1] = this.toWorld(0, this.vh);
+  bounds(pad: number, drawHeight = this.vh): [number, number, number, number] {
+    const [x0, y0] = this.toWorld(0, 0), [x1] = this.toWorld(this.vw, 0), [, y1] = this.toWorld(0, drawHeight);
     return [x0 - pad, y0 - pad, x1 + pad, y1 + pad * 1.6];
   }
 }

@@ -42,7 +42,7 @@ c+=lo*smoothstep(.5,.72,cl)*exp(-y*4.)*.7;gl_FragColor=vec4(c,1.);}` });
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let near = 9; for (const [bx, bz, r] of [[CX, CZ - 3, 4.6], [CX + 6, CZ - 5.5, 3.6], [CX - 5, CZ - 7, 3.6], [PX, PZ, 3]]) near = Math.min(near, Math.hypot(x + 0.5 - RIM - bx, y + 0.5 - RIM - bz) - r); px[(y * w + x) * 4 + 1] = Math.max(0, Math.min(1, 0.6 - near * 0.5)) * 255; }
     this.state.needsUpdate = true;
     this.s.onRestore = () => { this.land?.repaint(); if (this.land) this.glow.bake(this.land.base, this.bio); this.state.needsUpdate = true; };
-    this.s.canvas.classList.add('back'); host.prepend(this.s.canvas); this.watch = new ResizeObserver(() => { this.size(); this.wake(); }); this.watch.observe(host);
+    this.s.canvas.classList.add('back'); host.prepend(this.s.canvas); this.watch = new ResizeObserver(() => { this.size(); this.wake(); }); this.watch.observe(host); this.watch.observe(this.s.canvas);
     this.set(f, map, storm); this.size(); this.wake();
   }
   /** Changes who is camped here, and on what ground. */
@@ -85,7 +85,7 @@ c+=lo*smoothstep(.5,.72,cl)*exp(-y*4.)*.7;gl_FragColor=vec4(c,1.);}` });
     if (!this.at.lengthSq()) { this.at.copy(at); this.eye.copy(eye); } this.at.lerp(at, k); this.eye.lerp(eye, k);
     cam.position.copy(this.eye); cam.lookAt(this.at); cam.aspect = this.w / this.h; cam.fov = this.solo ? (tall ? 44 : 30) : tall ? 42 : 30;
     // The subject sits beside the text on a wide screen, and clear of it on a tall one.
-    const [fx0, fy0] = tall ? [0.5, this.solo ? 0.27 : 0.74] : [this.solo ? 0.76 : 0.71, this.solo ? 0.48 : 0.6]; cam.setViewOffset(this.w, this.h, (0.5 - fx0) * this.w, (0.5 - fy0) * this.h, this.w, this.h); cam.updateMatrixWorld();
+    const [fx0, fy0] = tall ? [0.5, this.solo ? 0.27 : 0.74] : [this.solo ? 0.76 : 0.71, this.solo ? 0.48 : 0.6]; cam.setViewOffset(this.w, this.h, (0.5 - fx0) * this.w, (0.5 - fy0) * this.h, this.w, s.drawHeight); cam.updateMatrixWorld();
     shared.uHaze.value.set(this.solo ? 9 : 15, this.solo ? 0.05 : 0.032); this.land?.show(-RIM, H + RIM, !lit);
     for (const p of this.scenery()) this.batch(p.name, p.seed).put(p.x, p.y, p.z, p.a, p.r, { phase: p.seed });
     for (const a of this.actors) {

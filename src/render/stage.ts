@@ -58,11 +58,14 @@ export class Stage {
     this.sun.intensity = b.sunK * (1 - 0.56 * n + k * (hot ? 0.12 : 1.1)); sky.intensity = b.skyK * (1 - 0.44 * n + k * (hot ? 0.2 : 1.5)); warm.intensity = b.warmK * (1 - 0.5 * n + k * (hot ? 1.6 : 0));
   }
   get level() { return TIERS[this.mode === 'high' ? 2 : this.mode === 'light' ? 0 : this.tier]; }
-  resize(w: number, h: number) {
+  drawHeight = 1;
+  resize(w: number, viewportHeight: number) {
+    // Show more ground below the play area without stretching it or shifting taps.
+    const h = this.drawHeight = Math.max(viewportHeight, this.canvas.getBoundingClientRect().height);
     const t = this.level, d = Math.min(t.dpr, window.devicePixelRatio || 1); this.gl.setPixelRatio(d); this.gl.setSize(w, h, false);
     this.post.resize(Math.max(1, Math.round(w * d)), Math.max(1, Math.round(h * d)), t.samples, t.bloom);
     this.sun.castShadow = t.shadow > 0; if (t.shadow && this.sun.shadow.mapSize.x !== t.shadow) { this.sun.shadow.mapSize.set(t.shadow, t.shadow); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null; }
-    this.cam.aspect = w / Math.max(1, h);
+    this.cam.setViewOffset(w, viewportHeight, 0, 0, w, h);
   }
   /** Watches real frame times. Returns true when the picture should drop a level. */
   pace(): boolean {

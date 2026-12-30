@@ -6,6 +6,12 @@ import { store } from './dom.ts';
 type Doc = Document & { webkitFullscreenElement?: Element; webkitFullscreenEnabled?: boolean; webkitExitFullscreen?: () => void };
 type Root = HTMLElement & { webkitRequestFullscreen?: () => void };
 const doc = document as Doc, root = document.documentElement as Root;
+// Limit extra rendering to the space outside the visible game on iOS.
+if (CSS.supports('-webkit-touch-callout', 'none')) {
+  const measure = () => root.style.setProperty('--screen-height', screen.height + 'px');
+  measure();
+  addEventListener('resize', measure);
+}
 const isFull = () => !!(doc.fullscreenElement ?? doc.webkitFullscreenElement);
 const allowed = () => !!(doc.fullscreenEnabled ?? doc.webkitFullscreenEnabled) && !!(root.requestFullscreen ?? root.webkitRequestFullscreen);
 /** Opened from the home screen icon, so there is no browser around the game to hide. */

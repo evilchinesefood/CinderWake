@@ -262,7 +262,7 @@ export class Renderer {
     cam.step(dt); this.sight(dt); this.prints.step(dt); this.dusk(); this.rage(dt); this.s.post.at.set((cam.x * cam.zoom) / cam.vw, (-cam.y * cam.zoom * cam.sin) / cam.vh);
     // Shake moves the whole view, bars included, and is put back before anyone taps.
     this.shake *= Math.exp(-real * 5.5); const q = this.s.shake && this.shake > 0.01 ? (this.shake * this.shake * 9) / cam.zoom : 0, jx = Math.sin(now * 61) * q, jy = Math.cos(now * 47) * q; cam.x += jx; cam.y += jy;
-    const box = cam.bounds(1.5), on = (x: number, y: number, r = 0) => x > box[0] - r && x < box[2] + r && y > box[1] - r && y < box[3] + r; fx.step(dt, box);
+    const box = cam.bounds(1.5, this.s.drawHeight), on = (x: number, y: number, r = 0) => x > box[0] - r && x < box[2] + r && y > box[1] - r && y < box[3] + r; fx.step(dt, box);
     for (const b of this.batches.values()) b.clear();
     const lamps = 0.6 + 0.6 * this.night, lit = this.s.level.shadow > 0, blob = lit ? 0.45 : 0.75, ex = w.teams[me].explored; fx.rich = lit; const friend = lin(FRIEND), foe = lin(FOE);
 

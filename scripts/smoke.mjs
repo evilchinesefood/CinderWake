@@ -6,13 +6,14 @@ const { chromium, devices } = createRequire(import.meta.url)('playwright');
 // Full quality pictures are slow without a graphics chip, so they are only taken when a folder is given.
 const fine = !!process.argv[2], out = process.argv[2] ?? 'dist/shots'; mkdirSync(out, { recursive: true });
 const server = await preview({ preview: { port: 4179, strictPort: true } });
+const launch = () => chromium.launch({ executablePath: process.env.CHROME_BIN });
 const fails = [];
 const t0 = Date.now(), check = (n, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${String(Math.round((Date.now() - t0) / 1000)).padStart(3)}s ${n} ${extra}`); if (!ok) fails.push(n); };
 
 /** Part 'menu' covers the home screen, part 1 the camera and building, part 2 fighting. They run side by side to save time. */
 async function phone(name, device, faction, part) {
   // Each phone gets its own browser: one browser draws all its pages on a single processor core.
-  const browser = await chromium.launch(), ctx = await browser.newContext({ ...device, ...(fine ? {} : { deviceScaleFactor: 1 }) }), page = await ctx.newPage(), cdp = await ctx.newCDPSession(page), errors = [];
+  const browser = await launch(), ctx = await browser.newContext({ ...device, ...(fine ? {} : { deviceScaleFactor: 1 }) }), page = await ctx.newPage(), cdp = await ctx.newCDPSession(page), errors = [];
   page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push(m.text()));
   // The checks run on the light picture because there is no graphics chip here; screenshots use the full one.
   const quality = m => page.evaluate(q => { if (window.game) { game.r.s.mode = q; game.r.resize(); game.r.draw(1, 0.016); } }, m);
@@ -47,6 +48,19 @@ async function phone(name, device, faction, part) {
     const art = await g(() => ({ pics: document.querySelectorAll('.guide .pic').length, blank: [...document.querySelectorAll('.guide .pic')].filter(p => !p.children.length || p.innerHTML.includes('undefined') || p.innerHTML.includes('NaN')).length, beats: document.querySelectorAll('.beats li').length })); check('the guide has a picture for every step', art.pics >= 16 && !art.blank && art.beats === 5, JSON.stringify(art)); await page.getByRole('button', { name: 'Back' }).tap();
     check(`${name}: no errors`, !errors.length, errors.join(' | ')); await browser.close(); return;
   }
+  if (name === 'portrait') {
+    // Simulate the strip visible through Safari's toolbar without moving the HUD.
+    await page.addStyleTag({ content: ':root { --bleed: 112px; --st: 83px }' });
+    await page.waitForSelector('.menu canvas.field');
+    check('portrait: menu extends below the buttons', await g(() => {
+      const rect = sel => document.querySelector(sel).getBoundingClientRect();
+      return rect('.field').height === innerHeight + 112 && rect('.home').height === innerHeight &&
+        rect('.corner').top >= 83 && rect('h1').top >= rect('.corner').bottom;
+    }));
+    await page.getByRole('button', { name: 'Settings' }).tap();
+    check('portrait: Settings clears the status bar', (await page.locator('.options header').boundingBox()).y >= 83);
+    await page.getByRole('button', { name: 'Back' }).tap();
+  }
   await page.getByRole('button', { name: 'Change match' }).tap();
   await page.getByRole('radio', { name: faction }).first().tap(); await page.waitForTimeout(150);
   // Half the phones play in rough weather, so both versions of the map get every check below.
@@ -56,6 +70,23 @@ async function phone(name, device, faction, part) {
   check(`${name}: Start match is on screen`, sb && sb.y >= 0 && sb.y + sb.height <= page.viewportSize().height);
   await page.getByRole('button', { name: 'Start match' }).tap(); await page.waitForTimeout(900);
   check(`${name}: plays in the weather that was picked`, (await g(() => game.r.bio.storm ?? 0)) === (wild ? 1 : 0)); await shot('start', true);
+  if (name === 'portrait') {
+    const aligned = () => g(() => {
+      const { s, cam, over } = game.r, b = game.world.buildings[0];
+      const point = s.cam.position.clone().set(b.x, 0, b.y).project(s.cam);
+      const [x, y] = cam.toScreen(b.x, b.y);
+      return over.clientHeight === innerHeight && cam.vh === innerHeight && s.drawHeight === innerHeight + 112 &&
+        Math.abs(x - (1 + point.x) * s.canvas.clientWidth / 2) < 1 &&
+        Math.abs(y - (1 - point.y) * s.canvas.clientHeight / 2) < 1;
+    });
+    check('portrait: projected base lines up with touch coordinates', await aligned());
+    const size = page.viewportSize();
+    await page.setViewportSize({ ...size, height: size.height - 60 });
+    await page.waitForTimeout(400);
+    check('portrait: base stays aligned when the toolbar changes height', await aligned());
+    await page.setViewportSize(size);
+    await page.waitForTimeout(400);
+  }
   // The base must sit in the clear middle of the screen, not under a button or against an edge.
   const spot = await g(() => { const b = game.world.buildings[0], h = b.def.size / 2, [l, t] = game.r.cam.toScreen(b.x - h, b.y - h), [r, d] = game.r.cam.toScreen(b.x + h, b.y + h), over = [...document.querySelectorAll('.res,.nav,.tabs,.pad,.tip')].filter(e => { const q = e.getBoundingClientRect(); return q.width && l < q.right && r > q.left && t < q.bottom && d > q.top; }).map(e => e.className); return { cx: (l + r) / 2 / innerWidth, cy: (t + d) / 2 / innerHeight, over }; });
   check(`${name}: base starts centered and uncovered`, Math.abs(spot.cx - 0.5) < 0.06 && Math.abs(spot.cy - 0.5) < 0.12 && !spot.over.length, JSON.stringify(spot));
@@ -217,7 +248,7 @@ async function phone(name, device, faction, part) {
 const D = devices, small = { ...D['iPhone SE landscape'], viewport: { width: 667, height: 325 } };
 /** Play starts at once with the last choices, whatever they were. */
 async function again() {
-  const browser = await chromium.launch(), ctx = await browser.newContext({ ...D['iPhone 15 landscape'], deviceScaleFactor: 1 }), page = await ctx.newPage(), errors = []; page.on('pageerror', e => errors.push(e.message));
+  const browser = await launch(), ctx = await browser.newContext({ ...D['iPhone 15 landscape'], deviceScaleFactor: 1 }), page = await ctx.newPage(), errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => localStorage.setItem('cinderwake.choice', JSON.stringify({ mine: 'choir', theirs: 'bloom', level: 'hard', map: 'gone-map', gfx: 'light', sound: false })));
   await page.goto('http://localhost:4179/?debug'); await page.waitForTimeout(600); const card = await page.getByRole('button', { name: 'Change match' }).innerText();
   await page.getByRole('button', { name: 'Play', exact: true }).tap(); await page.waitForFunction(() => window.game);
@@ -226,7 +257,7 @@ async function again() {
 }
 /** Leaving, closing the app, coming back, and what is written down about finished matches. */
 async function kept(name, device, map, title, level) {
-  const browser = await chromium.launch(), ctx = await browser.newContext({ ...device, deviceScaleFactor: 1 }), errors = []; let page;
+  const browser = await launch(), ctx = await browser.newContext({ ...device, deviceScaleFactor: 1 }), errors = []; let page;
   const open = async () => { page = await ctx.newPage(); page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push(m.text())); await page.goto('http://localhost:4179/?debug'); await page.waitForSelector('.menu canvas.field'); };
   const g = f => page.evaluate(f), tap = n => page.getByRole('button', { name: n, exact: true }).first().tap(), shot = async n => { if (fine) await page.screenshot({ path: `${out}/${name}-${n}.png` }); };
   // What the player would notice missing: their squad, the view, every building, and the time on the clock.

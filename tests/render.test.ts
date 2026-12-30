@@ -24,6 +24,15 @@ describe('camera', () => {
   it('puts whatever it looks at in the middle of the clear part of the screen, map edges included', () => {
     for (const s of SCREENS) for (const z of [20, 35, 60, 999]) for (const [x, y] of [[20, 25], [0, 0], [72, 46], [13.5, 23.5]]) { const c = cam(s, z); c.look(x, y); const [sx, sy] = c.toScreen(x, y); expect(sx).toBeCloseTo(s[0] / 2, 3); expect(sy).toBeCloseTo((60 + s[1] - 80) / 2, 3); }
   });
+  it('includes the ground under Safari controls without changing the playable viewport', () => {
+    for (const size of SCREENS) {
+      const c = cam(size, 35), h = c.vh + 112, normal = c.bounds(0), extended = c.bounds(0, h);
+      expect(extended.slice(0, 3)).toEqual(normal.slice(0, 3));
+      expect(extended[3]).toBeGreaterThan(normal[3]);
+      expect(extended[3]).toBeCloseTo(c.toWorld(0, h)[1]);
+      expect(c.vh).toBe(size[1]);
+    }
+  });
   it('centers right even when asked to go closer than it can', () => { const c = cam(SCREENS[0], 30); c.zoom = 999; c.look(20, 25); expect(c.toScreen(20, 25)[1]).toBeCloseTo((60 + 393 - 80) / 2, 3); });
   it('never shows past the horizon or past the end of the ground', () => {
     for (const s of SCREENS) for (const z of [35, 60, 999]) { const c = cam(s, z); c.look(0, 0); const [x0, y0] = c.toWorld(0, 0), [, y1] = c.toWorld(0, s[1]); expect(y0).toBeLessThan(y1); if (z > 35) { expect(y0).toBeGreaterThan(-17); expect(x0).toBeGreaterThan(-17); } }

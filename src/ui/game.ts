@@ -72,7 +72,7 @@ export class Game {
       command: (x, y) => { const [wx, wy] = this.r.cam.toWorld(x, y); this.order(wx, wy, false); },
     });
     this.ro = new ResizeObserver(() => { this.r.resize(); this.insets(); });
-    this.ro.observe(canvas);
+    this.ro.observe(this.root); this.ro.observe(canvas);
     addEventListener('keydown', this.keys);
     document.addEventListener('visibilitychange', this.vis); addEventListener('pagehide', this.away);
     ambience(true, biomeOf(s.map.id, s.storm).storm); music(s.mine);
